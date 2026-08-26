@@ -1,3 +1,7 @@
+# Generated visualization output
+tests/output/
+*.vtu
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
