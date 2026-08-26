@@ -85,7 +85,7 @@ class DoubleObstaclePoisson:
         fh = project(self.f, L0)
         lam = mup - mum
 
-        return project(ufl.grad(u) - (lam - fh) / gdim * (x - Phid), L1d)
+        return project(ufl.grad(u) + (lam - fh) / gdim * (x - Phid), L1d)
 
     def primal_solution(self):
         """Primal-dual active-set / semismooth Newton solve of the double
@@ -225,3 +225,16 @@ class DoubleObstaclePoisson:
         mum.x.array[:] = np.maximum(-lam.x.array, 0.0)
 
         return u_out, mup, mum
+
+    """
+    def gap_estimator(self, uh, zh):
+        L0 = fem.functionspace(self.mesh, ("DG", 0))
+        wh = ufl.TestFunction(L0)
+        zhp = project(zh)
+        duh = ufl.grad(uh)
+
+        eta1 = fem.assemble_vector(
+            fem.form(0.5 * ufl.inner(duh - zhp, duh - zhp) * wh * ufl.dx(domain=self.mesh))
+        ).array.copy()
+    """
+        
