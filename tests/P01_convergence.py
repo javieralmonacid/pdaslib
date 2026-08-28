@@ -93,34 +93,46 @@ def fmt_rate(rate):
 
 def run_convergence_study(Ns=(8, 16, 32, 64), verbose=False):
     print(f"{'N':>5} {'h':>10} {'dofs':>8} "
-          f"{'L2 err':>12} {'rate':>7} {'H1 err':>12} {'rate':>7}")
+          f"{'L2 err':>12} {'rate':>7} {'H1 err':>12} {'rate':>7} "
+          f"{'rho^2':>12} {'rate':>7} {'rho':>12} {'rate':>7}")
 
-    prev_l2 = prev_h1 = None
+    prev_l2 = prev_h1 = prev_rho2 = prev_rho = None
     for N in Ns:
         domain = mesh.create_unit_square(MPI.COMM_SELF, N, N)
         f, uD, chi, xi, u_exact = make_case(domain)
         problem = DoubleObstaclePoisson(domain, "CR", f, uD, chi, xi)
 
-        solve = problem.primal_solution
+        z_exact = ufl.grad(u_exact)
+
         if verbose:
-            u_h, mup, mum = solve()
+            u_h, mup, mum = problem.primal_solution()
+            zh = problem.dual_solution(u_h, mup, mum)
+            rho2 = problem.primal_dual_error_squared(u_exact, u_h, z_exact, zh)
         else:
             with contextlib.redirect_stdout(io.StringIO()):
-                u_h, mup, mum = solve()
+                u_h, mup, mum = problem.primal_solution()
+                zh = problem.dual_solution(u_h, mup, mum)
+                rho2 = problem.primal_dual_error_squared(u_exact, u_h, z_exact, zh)
 
         l2, h1 = error_norms(domain, u_h, u_exact)
+        rho = math.sqrt(rho2)
         h = 1.0 / N
         dofs = u_h.function_space.dofmap.index_map.size_global
 
         l2_rate = math.log2(prev_l2 / l2) if prev_l2 else None
         h1_rate = math.log2(prev_h1 / h1) if prev_h1 else None
+        rho2_rate = math.log2(prev_rho2 / rho2) if prev_rho2 else None
+        rho_rate = math.log2(prev_rho / rho) if prev_rho else None
         print(f"{N:5d} {h:10.4e} {dofs:8d} "
               f"{l2:12.4e} {fmt_rate(l2_rate):>7} "
-              f"{h1:12.4e} {fmt_rate(h1_rate):>7}")
+              f"{h1:12.4e} {fmt_rate(h1_rate):>7} "
+              f"{rho2:12.4e} {fmt_rate(rho2_rate):>7} "
+              f"{rho:12.4e} {fmt_rate(rho_rate):>7}")
 
-        prev_l2, prev_h1 = l2, h1
+        prev_l2, prev_h1, prev_rho2, prev_rho = l2, h1, rho2, rho
 
-    print("expected asymptotic rates: L2 ~ 2.00, H1 (broken seminorm) ~ 1.00")
+    print("expected asymptotic rates: L2 ~ 2.00, H1 (broken seminorm) ~ 1.00, "
+          "rho^2 ~ 2.00, rho ~ 1.00")
 
 
 if __name__ == "__main__":

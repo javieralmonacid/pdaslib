@@ -85,7 +85,8 @@ class DoubleObstaclePoisson:
         fh = project(self.f, L0)
         lam = mup - mum
 
-        return project(ufl.grad(u) + (lam - fh) / gdim * (x - Phid), L1d)
+        #return project(ufl.grad(u) + (lam - fh) / gdim * (x - Phid), L1d)
+        return ufl.grad(u) + (lam - fh) / gdim * (x - Phid)
 
     def primal_solution(self):
         """Primal-dual active-set / semismooth Newton solve of the double
@@ -226,15 +227,97 @@ class DoubleObstaclePoisson:
 
         return u_out, mup, mum
 
-    """
-    def gap_estimator(self, uh, zh):
+    def gap_estimator_local(self, uh, zh):
+        """Computes the estimator eta_{gap,h}^2 locally,
+        returns an array with the value in each cell.
+        """
+        gdim = self.mesh.geometry.dim
+
+        # First term
         L0 = fem.functionspace(self.mesh, ("DG", 0))
         wh = ufl.TestFunction(L0)
-        zhp = project(zh)
-        duh = ufl.grad(uh)
-
+        L0d = fem.functionspace(self.mesh, ("DG", 0, (gdim,)))
+        zh_p = project(zh, L0d)
+        grad_uh = ufl.grad(uh)
         eta1 = fem.assemble_vector(
-            fem.form(0.5 * ufl.inner(duh - zhp, duh - zhp) * wh * ufl.dx(domain=self.mesh))
+            fem.form(0.5 * ufl.inner(grad_uh - zh_p, grad_uh - zh_p) * wh * ufl.dx(domain=self.mesh))
         ).array.copy()
-    """
-        
+
+        # Second term
+        cell_name = self.mesh.topology.cell_name()
+        V = fem.functionspace(self.mesh, basix.ufl.element("CR", cell_name, 1))
+        chi_h = fem.Function(V)
+        chi_h.interpolate(fem.Expression(self.chi, V.element.interpolation_points))
+        chi_hp = project(chi_h, L0)
+        xi_h = fem.Function(V)
+        xi_h.interpolate(fem.Expression(self.xi, V.element.interpolation_points))
+        xi_hp = project(xi_h, L0)
+
+        qh = project(ufl.div(zh) + self.f, L0)
+        uh_p = project(uh, L0)
+
+        etah = fem.Function(L0)
+        etah.x.array[:] = np.where(qh.x.array >= 0.0, xi_hp.x.array, chi_hp.x.array)
+
+        eta2 = fem.assemble_vector(
+            fem.form(qh * (etah - uh_p) * wh * ufl.dx(domain=self.mesh))
+        ).array.copy()
+
+        return eta1 + eta2
+
+    def primal_dual_error_squared(self, u, uh, z, zh):
+        """Implements rho_{total,h}^2
+        """
+        # FE spaces
+        cell_name = self.mesh.topology.cell_name()
+        V = fem.functionspace(self.mesh, basix.ufl.element("CR", cell_name, 1))
+        Q = fem.functionspace(self.mesh, basix.ufl.element("RT", cell_name, 1))
+        u_p = project(u, V)
+        z_p = project(z, Q)
+
+        L0 = fem.functionspace(self.mesh, ("DG", 0))
+        wh = ufl.TestFunction(L0)
+        fh = project(self.f, L0)
+
+        rhoI_1 = fem.assemble_vector(
+            fem.form(0.5 * ufl.inner(ufl.grad(u_p - uh), ufl.grad(u_p-uh)) * wh * ufl.dx(domain=self.mesh))
+        ).array.copy()
+        print("Computer rhoI_1")
+
+        udiff_p = project(uh - u_p, L0)
+        rhoI_2 = fem.assemble_vector(
+            fem.form(ufl.inner(ufl.div(zh) + fh, udiff_p) * wh * ufl.dx(domain=self.mesh))
+        ).array.copy()
+        print("Computer rhoI_2")
+
+        gdim = self.mesh.geometry.dim
+        L0d = fem.functionspace(self.mesh, ("DG", 0, (gdim,)))
+        zdiff_p = project(z_p - zh, L0d)
+        rhomD_1 = fem.assemble_vector(
+            fem.form(0.5 * ufl.inner(zdiff_p, zdiff_p) * wh * ufl.dx(domain=self.mesh))
+        ).array.copy()
+        print("Computer rhomD_1")
+
+        chi_h = fem.Function(V)
+        chi_h.interpolate(fem.Expression(self.chi, V.element.interpolation_points))
+        chi_hp = project(chi_h, L0)
+        xi_h = fem.Function(V)
+        xi_h.interpolate(fem.Expression(self.xi, V.element.interpolation_points))
+        xi_hp = project(xi_h, L0)
+        qh = project(ufl.div(z_p) + self.f, L0)
+        etah = fem.Function(L0)
+        etah.x.array[:] = np.where(qh.x.array >= 0.0, xi_hp.x.array, chi_hp.x.array)
+        uh_p = project(uh, L0)
+        rhomD_2 = fem.assemble_vector(
+            fem.form(ufl.inner(qh, etah - uh_p) * wh * ufl.dx(domain=self.mesh))
+        ).array.copy()
+        print("Computer rhomD_1")
+
+        print(np.linalg.norm(rhoI_1))
+        print(np.linalg.norm(rhoI_2))
+        print(np.linalg.norm(rhomD_1))
+        print(np.linalg.norm(rhomD_2))
+
+        rho_total_squared = np.sum(rhoI_1 + rhoI_2 + rhomD_1 + rhomD_2)
+
+        return rho_total_squared

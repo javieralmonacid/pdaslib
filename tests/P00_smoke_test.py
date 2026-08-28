@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import numpy as np
 import ufl
 from dolfinx import default_scalar_type, fem, mesh
 from mpi4py import MPI
@@ -34,15 +35,20 @@ chi = fem.Constant(domain, default_scalar_type(0.0))  # lower obstacle
 xi = fem.Constant(domain, default_scalar_type(2.0))   # upper obstacle
 
 problem = DoubleObstaclePoisson(domain, "CR", f, uD, chi, xi)
-u, mup, mum = problem.primal_solution()
+uh, mup, mum = problem.primal_solution()
 
-print("u range:", u.x.array.min(), u.x.array.max())
+print("uh range:", uh.x.array.min(), uh.x.array.max())
 print("mup range (upper multiplier, >= 0):", mup.x.array.min(), mup.x.array.max())
 print("mum range (lower multiplier, >= 0):", mum.x.array.min(), mum.x.array.max())
 
-sigma = problem.dual_solution(u, mup, mum)
-print("dual solution dofs:", sigma.x.array.shape)
+zh = problem.dual_solution(uh, mup, mum)
+print("dual solution dofs:", zh.x.array.shape)
 
 output_dir = Path(__file__).parent / "output"
 output_dir.mkdir(exist_ok=True)
-output_vtu(u, output_dir / "P00_smoke_test.vtu", name="u")
+output_vtu(uh, output_dir / "P00_smoke_test.vtu", name="uh")
+
+#eta = problem.gap_estimator_local(uh, zh)
+#print(np.linalg.norm(eta))
+z_expr = ufl.grad(u_expr)
+rho = problem.primal_dual_error_squared(u_expr, uh, z_expr, zh)
