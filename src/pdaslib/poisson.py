@@ -66,6 +66,9 @@ def project(v, target_space):
 
 class DoubleObstaclePoisson:
     def __init__(self, _mesh, element, f, uD, chi, xi):
+        if element not in ("CR", "Crouzeix-Raviart", "Crouzeix Raviart"):
+            raise NotImplementedError(f"element '{element}' not supported")
+
         self.mesh = _mesh
         self.element = element
         self.f = f
@@ -73,19 +76,48 @@ class DoubleObstaclePoisson:
         self.chi = chi
         self.xi = xi
 
+        self.gdim = _mesh.geometry.dim
+        cell_name = _mesh.topology.cell_name()
+
+        # Function spaces reused across primal_solution/dual_solution and
+        # the estimators, built once since the mesh is fixed for the life
+        # of the object.
+        self.V = fem.functionspace(_mesh, basix.ufl.element("CR", cell_name, 1))
+        self.Q = fem.functionspace(_mesh, basix.ufl.element("RT", cell_name, 1))
+        self.L0 = fem.functionspace(_mesh, ("DG", 0))
+        self.L0d = fem.functionspace(_mesh, ("DG", 0, (self.gdim,)))
+        self.L1d = fem.functionspace(_mesh, ("DG", 1, (self.gdim,)))
+
+        # Obstacles and Dirichlet data interpolated onto CR dofs (facet
+        # midpoints), plus their DG0 projections, needed repeatedly by
+        # primal_solution and the estimators.
+        self.chi_h = fem.Function(self.V)
+        self.chi_h.interpolate(fem.Expression(chi, self.V.element.interpolation_points))
+        self.xi_h = fem.Function(self.V)
+        self.xi_h.interpolate(fem.Expression(xi, self.V.element.interpolation_points))
+        self.uD_h = fem.Function(self.V)
+        self.uD_h.interpolate(fem.Expression(uD, self.V.element.interpolation_points))
+
+        self.chi_hp = project(self.chi_h, self.L0)
+        self.xi_hp = project(self.xi_h, self.L0)
+        self.f_h = project(f, self.L0)
+
+    def _obstacle_selector(self, qh):
+        """Returns the DG0 function equal to xi (projected) where qh >= 0
+        and chi (projected) where qh < 0, as used by the gap estimator and
+        the primal-dual error indicator.
+        """
+        etah = fem.Function(self.L0)
+        etah.x.array[:] = np.where(qh.x.array >= 0.0, self.xi_hp.x.array, self.chi_hp.x.array)
+        return etah
+
     def dual_solution(self, u, mup, mum):
         """Marini formula to compute the dual solution"""
-        gdim = self.mesh.geometry.dim
         x = ufl.SpatialCoordinate(self.mesh)
-
-        L0d = fem.functionspace(self.mesh, ("DG", 0, (gdim,)))
-        L1d = fem.functionspace(self.mesh, ("DG", 1, (gdim,)))
-        L0  = fem.functionspace(self.mesh, ("DG", 0))
-        Phid = project(x, L0d)
-        fh = project(self.f, L0)
+        Phid = project(x, self.L0d)
         lam = mup - mum
 
-        return project(ufl.grad(u) + (lam - fh) / gdim * (x - Phid), L1d)
+        return project(ufl.grad(u) + (lam - self.f_h) / self.gdim * (x - Phid), self.L1d)
 
     def primal_solution(self):
         """Primal-dual active-set / semismooth Newton solve of the double
@@ -101,14 +133,11 @@ class DoubleObstaclePoisson:
         which collapses to the original single-obstacle active/inactive
         split as xi -> +infinity.
         """
-        if self.element not in ("CR", "Crouzeix-Raviart", "Crouzeix Raviart"):
-            raise NotImplementedError(f"element '{self.element}' not supported")
-
-        cell_name = self.mesh.topology.cell_name()
-        V = fem.functionspace(self.mesh, basix.ufl.element("CR", cell_name, 1))
-        L0 = fem.functionspace(self.mesh, ("DG", 0))
+        V = self.V
+        L0 = self.L0
         dim_V = V.dofmap.index_map.size_global
         dim_L0 = L0.dofmap.index_map.size_global
+        print("\nComputing primal solution to obstacle problem...\n")
         print(f"Total number of dofs: {dim_V + dim_L0}")
 
         tdim = self.mesh.topology.dim
@@ -124,22 +153,14 @@ class DoubleObstaclePoisson:
         hmin = cpp_mesh.h(self.mesh._cpp_object, tdim, np.arange(num_cells_local)).min()
 
         # Data vectors: obstacles and boundary data interpolated onto CR
-        # dofs (facet midpoints), body force L2-projected onto DG0.
-        chi_h = fem.Function(V)
-        chi_h.interpolate(fem.Expression(self.chi, V.element.interpolation_points))
-        tchi = chi_h.x.array.copy()
+        # dofs (facet midpoints), body force L2-projected onto DG0 --
+        # precomputed in __init__ since they don't change between calls.
+        tchi = self.chi_h.x.array.copy()
+        txi = self.xi_h.x.array.copy()
+        tf = self.f_h.x.array.copy()
 
-        xi_h = fem.Function(V)
-        xi_h.interpolate(fem.Expression(self.xi, V.element.interpolation_points))
-        txi = xi_h.x.array.copy()
-
-        f_h = project(self.f, L0)
-        tf = f_h.x.array.copy()
-
-        uD_h = fem.Function(V)
-        uD_h.interpolate(fem.Expression(self.uD, V.element.interpolation_points))
         tuD = np.zeros(dim_V)
-        tuD[dNodes] = uD_h.x.array[dNodes]
+        tuD[dNodes] = self.uD_h.x.array[dNodes]
 
         # Assembler (no bcs applied here; the Dirichlet data is instead
         # lifted into the right-hand side after)
@@ -169,7 +190,11 @@ class DoubleObstaclePoisson:
         L0CR = np.where(col_mass >= 1e-11)[0]
         L0CRc = np.where(col_mass < 1e-11)[0]
         dim_L0CR = L0CR.size
-        print("dim_L0CRc =", L0CRc.size)
+        if L0CRc.size == 0:
+            print("dim_L0CRc = 0: no cell has all its edges on the Dirichlet boundary")
+        else:
+            print(f"dim_L0CRc = {L0CRc.size}: dropping {L0CRc.size} fully-Dirichlet-boundary cell(s) "
+                  "to keep the reduced system non-singular")
 
         P_sparse = sp.csr_matrix(P_sparse.toarray()[:, L0CR])
         P_fNodes = P_sparse.toarray()[fNodes, :]
@@ -186,14 +211,16 @@ class DoubleObstaclePoisson:
         tu_new = np.zeros(dim_V)
         tlam = np.zeros(dim_L0CR)
         eps_stop = min(1e-8, hmin**2)
-        norm_corr = 1.0
+        norm_inc = 1.0 # Norm of the Newton increment dx = x_{k+1}-x_k
         p_min = P_fNodes[P_fNodes > 0].min()
+        iter = 1
         # Unlike the single obstacle case, the algorithm below is not 
         # monotone. The value of c below may ensure the algorithm
         # does not get stuck. in the while loop. Further testing is
         # needed.
         c = 10.0 / p_min**2
-        while norm_corr > eps_stop:
+        print(f"\n{'iter':>6} {'norm_inc':>14}")
+        while norm_inc > eps_stop:
             proj_u = P_T_sparse.dot(tu_old)
             lower_active = (tlam + c * (proj_u - tz_chi) < 0.0).astype(float)
             upper_active = (tlam + c * (proj_u - tz_xi) > 0.0).astype(float)
@@ -206,13 +233,17 @@ class DoubleObstaclePoisson:
             A_sparse = sp.bmat([[S_fNodes, P_fNodes], [P_T_active, I_inactive]], format="csr")
             b = np.hstack([tb[fNodes], tz_chi * lower_active + tz_xi * upper_active])
 
+            # Solve the linear system
             x = spsolve(A_sparse, b)
             tu_new[fNodes] = x[:num_fNodes]
             tlam = x[num_fNodes:]
 
-            norm_corr = np.sqrt(S_sparse.dot(tu_new - tu_old).dot(tu_new - tu_old))
-            print(norm_corr)
+            # Compute the norm of the Newton increment
+            # and display it in table format
+            norm_inc = np.sqrt(S_sparse.dot(tu_new - tu_old).dot(tu_new - tu_old))
+            print(f"{iter:>6} {norm_inc:>14.6e}")
             tu_old = np.copy(tu_new)
+            iter += 1
 
         u_out = fem.Function(V)
         u_out.x.array[:] = tu_new + tuD
@@ -224,39 +255,28 @@ class DoubleObstaclePoisson:
         mup.x.array[:] = np.maximum(lam.x.array, 0.0)
         mum.x.array[:] = np.maximum(-lam.x.array, 0.0)
 
+        print("\nPrimal solution computed.\n")
+
         return u_out, mup, mum
 
     def gap_estimator_local(self, uh, zh):
         """Computes the estimator eta_{gap,h}^2 locally,
         returns an array with the value in each cell.
         """
-        gdim = self.mesh.geometry.dim
+        L0 = self.L0
+        wh = ufl.TestFunction(L0)
 
         # First term
-        L0 = fem.functionspace(self.mesh, ("DG", 0))
-        wh = ufl.TestFunction(L0)
-        L0d = fem.functionspace(self.mesh, ("DG", 0, (gdim,)))
-        zh_p = project(zh, L0d)
+        zh_p = project(zh, self.L0d)
         grad_uh = ufl.grad(uh)
         eta1 = fem.assemble_vector(
             fem.form(0.5 * ufl.inner(grad_uh - zh_p, grad_uh - zh_p) * wh * ufl.dx(domain=self.mesh))
         ).array.copy()
 
         # Second term
-        cell_name = self.mesh.topology.cell_name()
-        V = fem.functionspace(self.mesh, basix.ufl.element("CR", cell_name, 1))
-        chi_h = fem.Function(V)
-        chi_h.interpolate(fem.Expression(self.chi, V.element.interpolation_points))
-        chi_hp = project(chi_h, L0)
-        xi_h = fem.Function(V)
-        xi_h.interpolate(fem.Expression(self.xi, V.element.interpolation_points))
-        xi_hp = project(xi_h, L0)
-
         qh = project(ufl.div(zh) + self.f, L0)
         uh_p = project(uh, L0)
-
-        etah = fem.Function(L0)
-        etah.x.array[:] = np.where(qh.x.array >= 0.0, xi_hp.x.array, chi_hp.x.array)
+        etah = self._obstacle_selector(qh)
 
         eta2 = fem.assemble_vector(
             fem.form(qh * (etah - uh_p) * wh * ufl.dx(domain=self.mesh))
@@ -265,19 +285,19 @@ class DoubleObstaclePoisson:
         return eta1 + eta2
 
     def primal_dual_error_squared(self, u, uh, z, zh):
-        """Implements rho_{total,h}^2
+        """Computes the primal-dual error rho_{total,h}^2.
+
+        Returns rho_{total,h}^2, rho_{I,h}^2, and rho_{-D,h}^2.
+        All terms should be positive. Furthermore:
+            rho_{total,h}^2 = rho_{I,h}^2 + rho_{-D,h}^2.
         """
-        # FE spaces
-        cell_name = self.mesh.topology.cell_name()
-        V = fem.functionspace(self.mesh, basix.ufl.element("CR", cell_name, 1))
-        Q = fem.functionspace(self.mesh, basix.ufl.element("RT", cell_name, 1))
-        u_p = project(u, V)
-        z_p = project(z, Q)
+        L0 = self.L0
+        u_p = project(u, self.V)
+        z_p = project(z, self.Q)
 
-        L0 = fem.functionspace(self.mesh, ("DG", 0))
         wh = ufl.TestFunction(L0)
-        fh = project(self.f, L0)
 
+        #----------------------------------------------
         # rho^2_I terms
         rhoI_1 = fem.assemble_vector(
             fem.form(0.5 * ufl.inner(ufl.grad(u_p - uh), ufl.grad(u_p-uh)) * wh * ufl.dx(domain=self.mesh))
@@ -285,33 +305,29 @@ class DoubleObstaclePoisson:
 
         udiff_p = project(uh - u_p, L0)
         rhoI_2 = fem.assemble_vector(
-            fem.form(ufl.inner(ufl.div(zh) + fh, udiff_p) * wh * ufl.dx(domain=self.mesh))
+            fem.form(ufl.inner(ufl.div(zh) + self.f_h, udiff_p) * wh * ufl.dx(domain=self.mesh))
         ).array.copy()
+        #----------------------------------------------
 
+        #----------------------------------------------
         # rho^2_{-D} terms
-        gdim = self.mesh.geometry.dim
-        L0d = fem.functionspace(self.mesh, ("DG", 0, (gdim,)))
-        zdiff_p = project(z_p - zh, L0d)
+        zdiff_p = project(z_p - zh, self.L0d)
         rhomD_1 = fem.assemble_vector(
             fem.form(0.5 * ufl.inner(zdiff_p, zdiff_p) * wh * ufl.dx(domain=self.mesh))
         ).array.copy()
 
-        chi_h = fem.Function(V)
-        chi_h.interpolate(fem.Expression(self.chi, V.element.interpolation_points))
-        chi_hp = project(chi_h, L0)
-        xi_h = fem.Function(V)
-        xi_h.interpolate(fem.Expression(self.xi, V.element.interpolation_points))
-        xi_hp = project(xi_h, L0)
+        # Below we use the RT identity div(\Pi_h^{rt} z) = \Pi_h(div(z))
+        # to simplify the computation of qh
         qh = project(ufl.div(z) + self.f, L0)
-        etah = fem.Function(L0)
-        etah.x.array[:] = np.where(qh.x.array >= 0.0, xi_hp.x.array, chi_hp.x.array)
+        etah = self._obstacle_selector(qh)
         uh_p = project(uh, L0)
         rhomD_2 = fem.assemble_vector(
             fem.form(ufl.inner(qh, etah - uh_p) * wh * ufl.dx(domain=self.mesh))
         ).array.copy()
+        #----------------------------------------------
 
-        rho_total_squared = np.sum(rhoI_1 + rhoI_2 + rhomD_1 + rhomD_2)
         rho_I_squared = np.sum(rhoI_1 + rhoI_2)
         rho_mD_squared = np.sum(rhomD_1 + rhomD_2)
-
+        rho_total_squared = rho_I_squared + rho_mD_squared
+        
         return rho_total_squared, rho_I_squared, rho_mD_squared
