@@ -85,8 +85,7 @@ class DoubleObstaclePoisson:
         fh = project(self.f, L0)
         lam = mup - mum
 
-        #return project(ufl.grad(u) + (lam - fh) / gdim * (x - Phid), L1d)
-        return ufl.grad(u) + (lam - fh) / gdim * (x - Phid)
+        return project(ufl.grad(u) + (lam - fh) / gdim * (x - Phid), L1d)
 
     def primal_solution(self):
         """Primal-dual active-set / semismooth Newton solve of the double
