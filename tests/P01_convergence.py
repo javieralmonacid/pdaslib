@@ -91,12 +91,30 @@ def fmt_rate(rate):
     return "    --" if rate is None else f"{rate:6.2f}"
 
 
-def run_convergence_study(Ns=(8, 16, 32, 64), verbose=False):
-    print(f"{'N':>5} {'h':>10} {'dofs':>8} "
-          f"{'L2 err':>12} {'rate':>7} {'H1 err':>12} {'rate':>7} "
-          f"{'rho^2':>12} {'rate':>7} {'rho':>12} {'rate':>7}")
+def safe_rate(prev, cur):
+    """log2(prev/cur), or None if a rate can't meaningfully be formed.
 
-    prev_l2 = prev_h1 = prev_rho2 = prev_rho = None
+    The rhoI and rhomD constituent terms aren't sign-definite (only their
+    sum, rho_total^2, is guaranteed >= 0), so guard against non-positive
+    values rather than feeding them to log2.
+    """
+    if prev is None or prev <= 0.0 or cur <= 0.0:
+        return None
+    return math.log2(prev / cur)
+
+
+RHO_TERMS = ("rho_tot^2", "rhoI", "rhomD")
+
+
+def run_convergence_study(Ns=(8, 16, 32, 64), verbose=False):
+    header = f"{'N':>5} {'h':>10} {'dofs':>8} " \
+             f"{'L2 err':>12} {'rate':>7} {'H1 err':>12} {'rate':>7}"
+    for name in RHO_TERMS:
+        header += f" {name:>12} {'rate':>7}"
+    print(header)
+
+    prev_l2 = prev_h1 = None
+    prev_terms = (None,) * len(RHO_TERMS)
     for N in Ns:
         domain = mesh.create_unit_square(MPI.COMM_SELF, N, N)
         f, uD, chi, xi, u_exact = make_case(domain)
@@ -107,32 +125,32 @@ def run_convergence_study(Ns=(8, 16, 32, 64), verbose=False):
         if verbose:
             u_h, mup, mum = problem.primal_solution()
             zh = problem.dual_solution(u_h, mup, mum)
-            rho2 = problem.primal_dual_error_squared(u_exact, u_h, z_exact, zh)
+            terms = problem.primal_dual_error_squared(u_exact, u_h, z_exact, zh)
         else:
             with contextlib.redirect_stdout(io.StringIO()):
                 u_h, mup, mum = problem.primal_solution()
                 zh = problem.dual_solution(u_h, mup, mum)
-                rho2 = problem.primal_dual_error_squared(u_exact, u_h, z_exact, zh)
+                terms = problem.primal_dual_error_squared(u_exact, u_h, z_exact, zh)
 
         l2, h1 = error_norms(domain, u_h, u_exact)
-        rho = math.sqrt(rho2)
         h = 1.0 / N
         dofs = u_h.function_space.dofmap.index_map.size_global
 
         l2_rate = math.log2(prev_l2 / l2) if prev_l2 else None
         h1_rate = math.log2(prev_h1 / h1) if prev_h1 else None
-        rho2_rate = math.log2(prev_rho2 / rho2) if prev_rho2 else None
-        rho_rate = math.log2(prev_rho / rho) if prev_rho else None
-        print(f"{N:5d} {h:10.4e} {dofs:8d} "
-              f"{l2:12.4e} {fmt_rate(l2_rate):>7} "
-              f"{h1:12.4e} {fmt_rate(h1_rate):>7} "
-              f"{rho2:12.4e} {fmt_rate(rho2_rate):>7} "
-              f"{rho:12.4e} {fmt_rate(rho_rate):>7}")
+        term_rates = [safe_rate(p, t) for p, t in zip(prev_terms, terms)]
 
-        prev_l2, prev_h1, prev_rho2, prev_rho = l2, h1, rho2, rho
+        row = f"{N:5d} {h:10.4e} {dofs:8d} " \
+              f"{l2:12.4e} {fmt_rate(l2_rate):>7} " \
+              f"{h1:12.4e} {fmt_rate(h1_rate):>7}"
+        for t, r in zip(terms, term_rates):
+            row += f" {t:12.4e} {fmt_rate(r):>7}"
+        print(row)
+
+        prev_l2, prev_h1, prev_terms = l2, h1, terms
 
     print("expected asymptotic rates: L2 ~ 2.00, H1 (broken seminorm) ~ 1.00, "
-          "rho^2 ~ 2.00, rho ~ 1.00")
+          "rho_tot^2 ~ 2.00 (rhoI and rhomD should sum to it).")
 
 
 if __name__ == "__main__":

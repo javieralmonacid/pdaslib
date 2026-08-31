@@ -278,24 +278,23 @@ class DoubleObstaclePoisson:
         wh = ufl.TestFunction(L0)
         fh = project(self.f, L0)
 
+        # rho^2_I terms
         rhoI_1 = fem.assemble_vector(
             fem.form(0.5 * ufl.inner(ufl.grad(u_p - uh), ufl.grad(u_p-uh)) * wh * ufl.dx(domain=self.mesh))
         ).array.copy()
-        print("Computer rhoI_1")
 
         udiff_p = project(uh - u_p, L0)
         rhoI_2 = fem.assemble_vector(
             fem.form(ufl.inner(ufl.div(zh) + fh, udiff_p) * wh * ufl.dx(domain=self.mesh))
         ).array.copy()
-        print("Computer rhoI_2")
 
+        # rho^2_{-D} terms
         gdim = self.mesh.geometry.dim
         L0d = fem.functionspace(self.mesh, ("DG", 0, (gdim,)))
         zdiff_p = project(z_p - zh, L0d)
         rhomD_1 = fem.assemble_vector(
             fem.form(0.5 * ufl.inner(zdiff_p, zdiff_p) * wh * ufl.dx(domain=self.mesh))
         ).array.copy()
-        print("Computer rhomD_1")
 
         chi_h = fem.Function(V)
         chi_h.interpolate(fem.Expression(self.chi, V.element.interpolation_points))
@@ -303,20 +302,16 @@ class DoubleObstaclePoisson:
         xi_h = fem.Function(V)
         xi_h.interpolate(fem.Expression(self.xi, V.element.interpolation_points))
         xi_hp = project(xi_h, L0)
-        qh = project(ufl.div(z_p) + self.f, L0)
+        qh = project(ufl.div(z) + self.f, L0)
         etah = fem.Function(L0)
         etah.x.array[:] = np.where(qh.x.array >= 0.0, xi_hp.x.array, chi_hp.x.array)
         uh_p = project(uh, L0)
         rhomD_2 = fem.assemble_vector(
             fem.form(ufl.inner(qh, etah - uh_p) * wh * ufl.dx(domain=self.mesh))
         ).array.copy()
-        print("Computer rhomD_1")
-
-        print(np.linalg.norm(rhoI_1))
-        print(np.linalg.norm(rhoI_2))
-        print(np.linalg.norm(rhomD_1))
-        print(np.linalg.norm(rhomD_2))
 
         rho_total_squared = np.sum(rhoI_1 + rhoI_2 + rhomD_1 + rhomD_2)
+        rho_I_squared = np.sum(rhoI_1 + rhoI_2)
+        rho_mD_squared = np.sum(rhomD_1 + rhomD_2)
 
-        return rho_total_squared
+        return rho_total_squared, rho_I_squared, rho_mD_squared
