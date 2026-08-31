@@ -176,17 +176,17 @@ class DoubleObstaclePoisson:
         # Stiffness matrix
         s = ufl.inner(ufl.grad(uh), ufl.grad(vh)) * ufl.dx
         S_sparse = assemble_csr(s)
-        S_fNodes = S_sparse.toarray()[np.ix_(fNodes, fNodes)]
+        S_fNodes = S_sparse[fNodes, :][:, fNodes]
 
         # L0-CR mass matrix (exact via midpoint quadrature)
         p = ufl.inner(ph, vh) * ufl.dx
         P_sparse = assemble_csr(p)
-        P_fNodes = P_sparse.toarray()[fNodes, :]
+        P_fNodes = P_sparse[fNodes, :]
 
         # Cells all of whose edges lie on the Dirichlet boundary have a
         # DG0 dof with zero mass against every free CR dof; drop those
         # columns or the reduced system below is singular.
-        col_mass = np.sum(np.abs(P_fNodes), axis=0)
+        col_mass = np.asarray(np.abs(P_fNodes).sum(axis=0)).ravel()
         L0CR = np.where(col_mass >= 1e-11)[0]
         L0CRc = np.where(col_mass < 1e-11)[0]
         dim_L0CR = L0CR.size
@@ -196,8 +196,8 @@ class DoubleObstaclePoisson:
             print(f"dim_L0CRc = {L0CRc.size}: dropping {L0CRc.size} fully-Dirichlet-boundary cell(s) "
                   "to keep the reduced system non-singular")
 
-        P_sparse = sp.csr_matrix(P_sparse.toarray()[:, L0CR])
-        P_fNodes = P_sparse.toarray()[fNodes, :]
+        P_sparse = P_sparse[:, L0CR]
+        P_fNodes = P_sparse[fNodes, :]
         P_T_sparse = P_sparse.transpose()
         P_T_fNodes = P_fNodes.transpose()
 
@@ -212,7 +212,7 @@ class DoubleObstaclePoisson:
         tlam = np.zeros(dim_L0CR)
         eps_stop = min(1e-8, hmin**2)
         norm_inc = 1.0 # Norm of the Newton increment dx = x_{k+1}-x_k
-        p_min = P_fNodes[P_fNodes > 0].min()
+        p_min = P_fNodes.data[P_fNodes.data > 0].min()
         iter = 1
         # Unlike the single obstacle case, the algorithm below is not 
         # monotone. The value of c below may ensure the algorithm
