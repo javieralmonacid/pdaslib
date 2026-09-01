@@ -111,6 +111,16 @@ class DoubleObstaclePoisson:
         etah.x.array[:] = np.where(qh.x.array >= 0.0, self.xi_hp.x.array, self.chi_hp.x.array)
         return etah
 
+    def _obstacle_selector_continuous(self, qh):
+        """UFL-expression counterpart of `_obstacle_selector`: returns xi(x)
+        where qh(x) >= 0 and chi(x) where qh(x) < 0, using the continuous
+        obstacles (not their FE projections). `qh` may be any UFL
+        expression; the result is itself a UFL expression, meant to be used
+        directly inside a form -- it is evaluated pointwise at quadrature
+        nodes, so it needs no projection onto a function space.
+        """
+        return ufl.conditional(qh >= 0, self.xi, self.chi)
+
     def dual_solution(self, u, mup, mum):
         """Marini formula to compute the dual solution"""
         x = ufl.SpatialCoordinate(self.mesh)
@@ -260,26 +270,28 @@ class DoubleObstaclePoisson:
         return u_out, mup, mum
 
     def gap_estimator_local(self, uh, zh):
-        """Computes the estimator eta_{gap,h}^2 locally,
-        returns an array with the value in each cell.
+        """Evaluates the continuous estimator eta_{gap}^2
+        at the discrete pair (uh, zh). Returns an array
+        with the local (per cell) evaluation.
         """
         L0 = self.L0
         wh = ufl.TestFunction(L0)
 
+        # Post-process uh for conformity
+        # uh = conformity_post_process(uh)
+
         # First term
-        zh_p = project(zh, self.L0d)
         grad_uh = ufl.grad(uh)
         eta1 = fem.assemble_vector(
-            fem.form(0.5 * ufl.inner(grad_uh - zh_p, grad_uh - zh_p) * wh * ufl.dx(domain=self.mesh))
+            fem.form(0.5 * ufl.inner(grad_uh - zh, grad_uh - zh) * wh * ufl.dx(domain=self.mesh))
         ).array.copy()
 
         # Second term
-        qh = project(ufl.div(zh) + self.f, L0)
-        uh_p = project(uh, L0)
-        etah = self._obstacle_selector(qh)
+        qh = ufl.div(zh) + self.f
+        etah = self._obstacle_selector_continuous(qh)
 
         eta2 = fem.assemble_vector(
-            fem.form(qh * (etah - uh_p) * wh * ufl.dx(domain=self.mesh))
+            fem.form(qh * (etah - uh) * wh * ufl.dx(domain=self.mesh))
         ).array.copy()
 
         return eta1 + eta2
