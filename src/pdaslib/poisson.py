@@ -52,6 +52,8 @@ from dolfinx import fem, mesh
 from dolfinx.fem.petsc import LinearProblem, assemble_matrix
 from scipy.sparse.linalg import spsolve
 
+from pdaslib.interpolation import node_average
+
 
 def project(v, target_space):
     """L2 projection of UFL expression `v` onto `target_space` 
@@ -278,7 +280,7 @@ class DoubleObstaclePoisson:
         wh = ufl.TestFunction(L0)
 
         # Post-process uh for conformity
-        # uh = conformity_post_process(uh)
+        uh = node_average(uh)
 
         # First term
         grad_uh = ufl.grad(uh)
