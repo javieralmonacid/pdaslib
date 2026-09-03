@@ -64,3 +64,28 @@ def node_average(uh):
     u_avg.x.array[:] = total / count
 
     return u_avg
+
+
+def clip_to_obstacles(uh, chi, xi):
+    """Pointwise clip `uh` into the box constraint [chi, xi].
+
+    Returns a new fem.Function, in the same space as `uh`, equal at every
+    dof to min(max(uh, chi), xi). `chi` and `xi` may be any UFL expression
+    (e.g. a fem.Constant or a function of the spatial coordinate); they
+    are interpolated onto uh's function space before the comparison.
+
+    Useful after node_average: averaging a Crouzeix-Raviart solution onto
+    continuous P1 does not preserve chi <= uh <= xi in general, so this
+    restores admissibility.
+    """
+    V = uh.function_space
+
+    chi_h = fem.Function(V)
+    chi_h.interpolate(fem.Expression(chi, V.element.interpolation_points))
+    xi_h = fem.Function(V)
+    xi_h.interpolate(fem.Expression(xi, V.element.interpolation_points))
+
+    clipped = fem.Function(V)
+    clipped.x.array[:] = np.minimum(np.maximum(uh.x.array, chi_h.x.array), xi_h.x.array)
+
+    return clipped

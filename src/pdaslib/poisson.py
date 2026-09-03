@@ -52,7 +52,7 @@ from dolfinx import fem, mesh
 from dolfinx.fem.petsc import LinearProblem, assemble_matrix
 from scipy.sparse.linalg import spsolve
 
-from pdaslib.interpolation import node_average
+from pdaslib.interpolation import clip_to_obstacles, node_average
 
 
 def project(v, target_space):
@@ -281,6 +281,9 @@ class DoubleObstaclePoisson:
 
         # Post-process uh for conformity
         uh = node_average(uh)
+
+        # Ensure that uh lives in K
+        uh = clip_to_obstacles(uh, self.chi, self.xi)
 
         # First term
         grad_uh = ufl.grad(uh)
