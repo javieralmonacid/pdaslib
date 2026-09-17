@@ -305,7 +305,10 @@ class DoubleObstaclePoisson:
             fem.form(qh * (etah - uh) * wh * ufl.dx(domain=self.mesh))
         ).array.copy()
 
-        return eta1 + eta2
+        # Complete estimator
+        eta_local = eta1 + eta2
+
+        return eta_local, np.sum(eta_local)
 
     def primal_dual_error_squared(self, u, uh, z, zh):
         """Computes the primal-dual error rho_{total,h}^2.

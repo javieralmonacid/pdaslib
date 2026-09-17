@@ -1,6 +1,7 @@
 # Generated visualization output
 tests/output/
 *.vtu
+*.png
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
@@ -206,6 +207,7 @@ cython_debug/
 # .vscode/
 # Temporary file for partial code execution
 tempCodeRunnerFile.py
+.vscode/
 
 # Ruff stuff:
 .ruff_cache/

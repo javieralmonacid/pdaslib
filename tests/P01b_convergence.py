@@ -137,17 +137,16 @@ def run_adaptive_convergence_study(N0=8, num_refinements=8, theta=0.5, verbose=F
             zh = problem.dual_solution(u_h, mup, mum)
             terms = problem.primal_dual_error_squared(u_exact, u_h, z_exact, zh)
             terms_cont = problem.primal_dual_error_squared_cont(u_exact, u_h, z_exact, zh)
-            eta_local = problem.gap_estimator_local(u_h, zh)
+            eta_local, eta_gap_sum = problem.gap_estimator_local(u_h, zh)
         else:
             with contextlib.redirect_stdout(io.StringIO()):
                 u_h, mup, mum = problem.primal_solution()
                 zh = problem.dual_solution(u_h, mup, mum)
                 terms = problem.primal_dual_error_squared(u_exact, u_h, z_exact, zh)
                 terms_cont = problem.primal_dual_error_squared_cont(u_exact, u_h, z_exact, zh)
-                eta_local = problem.gap_estimator_local(u_h, zh)
+                eta_local, eta_gap_sum = problem.gap_estimator_local(u_h, zh)
 
         rho_tot_cont = float(terms_cont[0])
-        eta_gap_sum = float(np.sum(eta_local))
         l2, h1 = error_norms(domain, u_h, u_exact)
         dofs = u_h.function_space.dofmap.index_map.size_global
         num_cells = domain.topology.index_map(domain.topology.dim).size_global
