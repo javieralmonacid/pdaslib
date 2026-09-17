@@ -112,11 +112,12 @@ def run_convergence_study(Ns=(8, 16, 32, 64), verbose=False):
              f"{'L2 err':>12} {'rate':>7} {'H1 err':>12} {'rate':>7}"
     for name in RHO_TERMS:
         header += f" {name:>12} {'rate':>7}"
-    header += f" {'eta_gap^2':>12} {'rate':>7}"
-    header += f" {'rho_tot/gap':>12}"
+    header += f" {'eta_gap^2':>12}"
+    header += f" {'rho_tot_cont':>12}"
+    header += f" {'gap/rhocont':>12}"
     print(header)
 
-    prev_l2 = prev_h1 = prev_gap = None
+    prev_l2 = prev_h1 = None
     prev_terms = (None,) * len(RHO_TERMS)
     for N in Ns:
         domain = mesh.create_unit_square(MPI.COMM_SELF, N, N)
@@ -129,13 +130,17 @@ def run_convergence_study(Ns=(8, 16, 32, 64), verbose=False):
             u_h, mup, mum = problem.primal_solution()
             zh = problem.dual_solution(u_h, mup, mum)
             terms = problem.primal_dual_error_squared(u_exact, u_h, z_exact, zh)
+            terms_cont = problem.primal_dual_error_squared_cont(u_exact, u_h, z_exact, zh)
             eta_gap_sum = float(np.sum(problem.gap_estimator_local(u_h, zh)))
         else:
             with contextlib.redirect_stdout(io.StringIO()):
                 u_h, mup, mum = problem.primal_solution()
                 zh = problem.dual_solution(u_h, mup, mum)
                 terms = problem.primal_dual_error_squared(u_exact, u_h, z_exact, zh)
+                terms_cont = problem.primal_dual_error_squared_cont(u_exact, u_h, z_exact, zh)
                 eta_gap_sum = float(np.sum(problem.gap_estimator_local(u_h, zh)))
+
+        rho_tot_cont = float(terms_cont[0])
 
         l2, h1 = error_norms(domain, u_h, u_exact)
         h = 1.0 / N
@@ -144,19 +149,19 @@ def run_convergence_study(Ns=(8, 16, 32, 64), verbose=False):
         l2_rate = math.log2(prev_l2 / l2) if prev_l2 else None
         h1_rate = math.log2(prev_h1 / h1) if prev_h1 else None
         term_rates = [safe_rate(p, t) for p, t in zip(prev_terms, terms)]
-        gap_rate = safe_rate(prev_gap, eta_gap_sum)
 
         row = f"{N:5d} {h:10.4e} {dofs:8d} " \
               f"{l2:12.4e} {fmt_rate(l2_rate):>7} " \
               f"{h1:12.4e} {fmt_rate(h1_rate):>7}"
         for t, r in zip(terms, term_rates):
             row += f" {t:12.4e} {fmt_rate(r):>7}"
-        row += f" {eta_gap_sum:12.4e} {fmt_rate(gap_rate):>7}"
-        efficiency = terms[0] / eta_gap_sum if eta_gap_sum != 0.0 else float("nan")
-        row += f" {efficiency:12.4e}"
+        row += f" {eta_gap_sum:12.4e}"
+        row += f" {rho_tot_cont:12.4e}"
+        cont_efficiency = eta_gap_sum / rho_tot_cont if rho_tot_cont != 0.0 else float("nan")
+        row += f" {cont_efficiency:12.2f}"
         print(row)
 
-        prev_l2, prev_h1, prev_terms, prev_gap = l2, h1, terms, eta_gap_sum
+        prev_l2, prev_h1, prev_terms = l2, h1, terms
 
     print("expected asymptotic rates: L2 ~ 2.00, H1 (broken seminorm) ~ 1.00, "
           "rho_tot^2 ~ 2.00 (rhoI and rhomD should sum to it).")

@@ -348,3 +348,32 @@ class DoubleObstaclePoisson:
         rho_total_squared = rho_I_squared + rho_mD_squared
         
         return rho_total_squared, rho_I_squared, rho_mD_squared
+
+    def primal_dual_error_squared_cont(self, u, uh, z, zh):
+        """Continuous counterpart of `primal_dual_error_squared`: same
+        rho_{total}^2 = rho_I^2 + rho_{-D}^2 decomposition, but evaluated
+        directly against the continuous pair (u, z) rather than their FE
+        projections onto V/Q.
+        """
+        dx = ufl.dx(domain=self.mesh)
+
+        rho_I_squared = fem.assemble_scalar(
+            fem.form(
+                0.5 * ufl.inner(ufl.grad(uh - u), ufl.grad(uh - u)) * dx
+                + ufl.inner(ufl.div(z) + self.f, u - uh) * dx
+            )
+        )
+
+        qh = ufl.div(zh) + self.f
+        etah = self._obstacle_selector_continuous(qh)
+        rho_mD_squared = fem.assemble_scalar(
+            fem.form(
+                0.5 * ufl.inner(zh - z, zh - z) * dx
+                + ufl.inner(qh, etah - u) * dx
+            )
+        )
+
+        rho_total_squared = rho_I_squared + rho_mD_squared
+
+        return rho_total_squared, rho_I_squared, rho_mD_squared
+        

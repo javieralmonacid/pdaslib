@@ -117,13 +117,14 @@ def run_adaptive_convergence_study(N0=8, num_refinements=8, theta=0.5, verbose=F
              f"{'L2 err':>12} {'rate':>7} {'H1 err':>12} {'rate':>7}"
     for name in RHO_TERMS:
         header += f" {name:>12} {'rate':>7}"
-    header += f" {'eta_gap^2':>12} {'rate':>7}"
-    header += f" {'rho_tot/gap':>12}"
+    header += f" {'eta_gap^2':>12}"
+    header += f" {'rho_tot_cont':>12}"
+    header += f" {'gap/rhocont':>12}"
     print(header)
 
     domain = mesh.create_unit_square(MPI.COMM_SELF, N0, N0)
 
-    prev_l2 = prev_h1 = prev_gap = prev_h_eff = None
+    prev_l2 = prev_h1 = prev_h_eff = None
     prev_terms = (None,) * len(RHO_TERMS)
     for it in range(num_refinements + 1):
         f, uD, chi, xi, u_exact = make_case(domain)
@@ -135,14 +136,17 @@ def run_adaptive_convergence_study(N0=8, num_refinements=8, theta=0.5, verbose=F
             u_h, mup, mum = problem.primal_solution()
             zh = problem.dual_solution(u_h, mup, mum)
             terms = problem.primal_dual_error_squared(u_exact, u_h, z_exact, zh)
+            terms_cont = problem.primal_dual_error_squared_cont(u_exact, u_h, z_exact, zh)
             eta_local = problem.gap_estimator_local(u_h, zh)
         else:
             with contextlib.redirect_stdout(io.StringIO()):
                 u_h, mup, mum = problem.primal_solution()
                 zh = problem.dual_solution(u_h, mup, mum)
                 terms = problem.primal_dual_error_squared(u_exact, u_h, z_exact, zh)
+                terms_cont = problem.primal_dual_error_squared_cont(u_exact, u_h, z_exact, zh)
                 eta_local = problem.gap_estimator_local(u_h, zh)
 
+        rho_tot_cont = float(terms_cont[0])
         eta_gap_sum = float(np.sum(eta_local))
         l2, h1 = error_norms(domain, u_h, u_exact)
         dofs = u_h.function_space.dofmap.index_map.size_global
@@ -152,7 +156,6 @@ def run_adaptive_convergence_study(N0=8, num_refinements=8, theta=0.5, verbose=F
         l2_rate = safe_rate(prev_l2, l2)
         h1_rate = safe_rate(prev_h1, h1)
         term_rates = [safe_rate(p, t) for p, t in zip(prev_terms, terms)]
-        gap_rate = safe_rate(prev_gap, eta_gap_sum)
         # Rates above are log2(err_prev/err_cur); rescale from "per
         # refinement step" to the h_eff = dofs**-1/2 convention used in
         # P01_convergence.py, so they read on the same ~2 / ~1 scale.
@@ -161,19 +164,19 @@ def run_adaptive_convergence_study(N0=8, num_refinements=8, theta=0.5, verbose=F
             l2_rate = l2_rate / h_rate if l2_rate is not None else None
             h1_rate = h1_rate / h_rate if h1_rate is not None else None
             term_rates = [r / h_rate if r is not None else None for r in term_rates]
-            gap_rate = gap_rate / h_rate if gap_rate is not None else None
 
         row = f"{it:5d} {num_cells:8d} {dofs:8d} " \
               f"{l2:12.4e} {fmt_rate(l2_rate):>7} " \
               f"{h1:12.4e} {fmt_rate(h1_rate):>7}"
         for t, r in zip(terms, term_rates):
             row += f" {t:12.4e} {fmt_rate(r):>7}"
-        row += f" {eta_gap_sum:12.4e} {fmt_rate(gap_rate):>7}"
-        efficiency = terms[0] / eta_gap_sum if eta_gap_sum != 0.0 else float("nan")
-        row += f" {efficiency:12.4e}"
+        row += f" {eta_gap_sum:12.4e}"
+        row += f" {rho_tot_cont:12.4e}"
+        cont_efficiency = eta_gap_sum / rho_tot_cont if rho_tot_cont != 0.0 else float("nan")
+        row += f" {cont_efficiency:12.2f}"
         print(row)
 
-        prev_l2, prev_h1, prev_terms, prev_gap, prev_h_eff = l2, h1, terms, eta_gap_sum, h_eff
+        prev_l2, prev_h1, prev_terms, prev_h_eff = l2, h1, terms, h_eff
 
         if it < num_refinements:
             domain = mark_and_refine(domain, eta_local, theta)
