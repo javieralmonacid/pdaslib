@@ -120,14 +120,14 @@ def run_convergence_study(Ns=(8, 16, 32, 64), verbose=False):
             u_h, mup, mum = problem.primal_solution()
             zh = problem.dual_solution(u_h, mup, mum)
             rho_tot, _, _ = problem.primal_dual_error_h(u_exact, u_h, z_exact, zh)
-            terms_cont = problem.primal_dual_error_squared_cont(u_exact, u_h, z_exact, zh)
+            terms_cont = problem.primal_dual_error(u_exact, u_h, z_exact, zh)
             _, eta_gap_sum = problem.gap_estimator_local(u_h, zh)
         else:
             with contextlib.redirect_stdout(io.StringIO()):
                 u_h, mup, mum = problem.primal_solution()
                 zh = problem.dual_solution(u_h, mup, mum)
                 rho_tot, _, _ = problem.primal_dual_error_h(u_exact, u_h, z_exact, zh)
-                terms_cont = problem.primal_dual_error_squared_cont(u_exact, u_h, z_exact, zh)
+                terms_cont = problem.primal_dual_error(u_exact, u_h, z_exact, zh)
                 _, eta_gap_sum = problem.gap_estimator_local(u_h, zh)
 
         rho_tot_cont = float(terms_cont[0])

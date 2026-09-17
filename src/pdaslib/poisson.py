@@ -366,8 +366,8 @@ class DoubleObstaclePoisson:
         
         return rho_total_squared, rho_I_squared, rho_mD_squared
 
-    def primal_dual_error_squared_cont(self, u, uh, z, zh):
-        """Continuous counterpart of `primal_dual_error_squared`: same
+    def primal_dual_error(self, u, uh, z, zh):
+        """Continuous counterpart of `primal_dual_error_h`: same
         rho_{total}^2 = rho_I^2 + rho_{-D}^2 decomposition, but evaluated
         directly against the continuous pair (u, z) rather than their FE
         projections onto V/Q.
