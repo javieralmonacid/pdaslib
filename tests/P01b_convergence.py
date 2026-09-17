@@ -79,13 +79,6 @@ def fmt_rate(rate):
     return "    --" if rate is None else f"{rate:6.2f}"
 
 
-def safe_rate(prev, cur):
-    """log2(prev/cur), or None if a rate can't meaningfully be formed."""
-    if prev is None or prev <= 0.0 or cur <= 0.0:
-        return None
-    return math.log2(prev / cur)
-
-
 def mark_and_refine(domain, eta_local, theta):
     """Doerfler-mark cells by sqrt(eta_local) and refine their edges."""
     marker = np.sqrt(np.maximum(eta_local, 0.0))
@@ -106,65 +99,50 @@ def mark_and_refine(domain, eta_local, theta):
 
 def run_adaptive_convergence_study(N0=8, num_refinements=8, theta=0.5, verbose=False):
     header = f"{'it':>5} {'cells':>8} {'dofs':>8} " \
-             f"{'L2 err':>12} {'rate':>7} {'H1 err':>12} {'rate':>7}" \
-             f" {'rho_tot^2':>12} {'rate':>7}"
-    header += f" {'eta_gap^2':>12}"
-    header += f" {'rho_tot_cont':>12}"
-    header += f" {'gap/rhocont':>12}"
+             f"{'u L2 err':>12} {'rate':>7} {'u H1 err':>12} {'rate':>7}" \
+             f" {'rho_h(u,z)':>12} {'rate':>7}"
+    header += f" {'eta(uh,zh)':>12} {'rate':>7}"
+    header += f" {'rho(uh,zh)':>12}"
+    header += f" {'eta/rho':>12}"
     print(header)
 
     domain = mesh.create_unit_square(MPI.COMM_SELF, N0, N0)
 
-    prev_l2 = prev_h1 = prev_h_eff = prev_rho_tot = None
+    prev_dofs = prev_l2 = prev_h1 = prev_rho_h = prev_eta_gap = None
     for it in range(num_refinements + 1):
         f, uD, chi, xi, u_exact = make_case(domain)
         problem = DoubleObstaclePoisson(domain, "CR", f, uD, chi, xi)
 
         z_exact = ufl.grad(u_exact)
 
-        if verbose:
+        silence = contextlib.nullcontext() if verbose else contextlib.redirect_stdout(io.StringIO())
+        with silence:
             u_h, mup, mum = problem.primal_solution()
             zh = problem.dual_solution(u_h, mup, mum)
-            rho_tot, _, _ = problem.primal_dual_error_h(u_exact, u_h, z_exact, zh)
-            terms_cont = problem.primal_dual_error(u_exact, u_h, z_exact, zh)
+            rho_h, _, _ = problem.primal_dual_error_h(u_exact, u_h, z_exact, zh)
+            rho, _, _ = problem.primal_dual_error(u_exact, u_h, z_exact, zh)
             eta_local, eta_gap_sum = problem.gap_estimator_local(u_h, zh)
-        else:
-            with contextlib.redirect_stdout(io.StringIO()):
-                u_h, mup, mum = problem.primal_solution()
-                zh = problem.dual_solution(u_h, mup, mum)
-                rho_tot, _, _ = problem.primal_dual_error_h(u_exact, u_h, z_exact, zh)
-                terms_cont = problem.primal_dual_error(u_exact, u_h, z_exact, zh)
-                eta_local, eta_gap_sum = problem.gap_estimator_local(u_h, zh)
 
-        rho_tot_cont = float(terms_cont[0])
         l2, h1 = error_norms(domain, u_h, u_exact)
         dofs = u_h.function_space.dofmap.index_map.size_global
         num_cells = domain.topology.index_map(domain.topology.dim).size_global
-        h_eff = 1.0 / math.sqrt(dofs)
 
-        l2_rate = safe_rate(prev_l2, l2)
-        h1_rate = safe_rate(prev_h1, h1)
-        rho_tot_rate = safe_rate(prev_rho_tot, rho_tot)
-        # Rates above are log2(err_prev/err_cur); rescale from "per
-        # refinement step" to the h_eff = dofs**-1/2 convention used in
-        # P01_convergence.py, so they read on the same ~2 / ~1 scale.
-        h_rate = math.log2(prev_h_eff / h_eff) if it > 0 else None
-        if h_rate:
-            l2_rate = l2_rate / h_rate if l2_rate is not None else None
-            h1_rate = h1_rate / h_rate if h1_rate is not None else None
-            rho_tot_rate = rho_tot_rate / h_rate if rho_tot_rate is not None else None
+        l2_rate = -2 * math.log(prev_l2 / l2) / math.log(prev_dofs / dofs) if prev_l2 else None
+        h1_rate = -2 * math.log(prev_h1 / h1) / math.log(prev_dofs / dofs) if prev_h1 else None
+        rho_tot_rate = -2 * math.log(prev_rho_h / rho_h) / math.log(prev_dofs / dofs) if prev_rho_h else None
+        eta_gap_rate = -2 * math.log(prev_eta_gap / eta_gap_sum) / math.log(prev_dofs / dofs) if prev_eta_gap else None
 
         row = f"{it:5d} {num_cells:8d} {dofs:8d} " \
               f"{l2:12.4e} {fmt_rate(l2_rate):>7} " \
               f"{h1:12.4e} {fmt_rate(h1_rate):>7}" \
-              f" {rho_tot:12.4e} {fmt_rate(rho_tot_rate):>7}"
-        row += f" {eta_gap_sum:12.4e}"
-        row += f" {rho_tot_cont:12.4e}"
-        cont_efficiency = eta_gap_sum / rho_tot_cont if rho_tot_cont != 0.0 else float("nan")
+              f" {rho_h:12.4e} {fmt_rate(rho_tot_rate):>7}"
+        row += f" {eta_gap_sum:12.4e} {fmt_rate(eta_gap_rate):>7}"
+        row += f" {rho:12.4e}"
+        cont_efficiency = eta_gap_sum / rho if rho != 0.0 else float("nan")
         row += f" {cont_efficiency:12.2f}"
         print(row)
 
-        prev_l2, prev_h1, prev_h_eff, prev_rho_tot = l2, h1, h_eff, rho_tot
+        prev_dofs, prev_l2, prev_h1, prev_rho_h, prev_eta_gap = dofs, l2, h1, rho_h, eta_gap_sum
 
         if it < num_refinements:
             domain = mark_and_refine(domain, eta_local, theta)
@@ -178,7 +156,7 @@ def run_adaptive_convergence_study(N0=8, num_refinements=8, theta=0.5, verbose=F
 
     print("expected asymptotic rates (vs. h_eff = dofs^-1/2): "
           "L2 ~ 2.00, H1 (broken seminorm) ~ 1.00, "
-          "rho_tot^2 ~ 2.00.")
+          "rho_h^2 ~ 2.00.")
 
 
 if __name__ == "__main__":
