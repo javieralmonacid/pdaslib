@@ -108,6 +108,9 @@ def run_adaptive_convergence_study(N0=8, num_refinements=8, theta=0.5, verbose=F
 
     domain = mesh.create_unit_square(MPI.COMM_SELF, N0, N0)
 
+    dofs_history = []
+    eta_gap_history = []
+
     prev_dofs = prev_l2 = prev_h1 = prev_rho_h = prev_eta_gap = None
     for it in range(num_refinements + 1):
         f, uD, chi, xi, u_exact = make_case(domain)
@@ -124,7 +127,7 @@ def run_adaptive_convergence_study(N0=8, num_refinements=8, theta=0.5, verbose=F
             eta_local, eta_gap_sum = problem.gap_estimator_local(u_h, zh)
 
         l2, h1 = error_norms(domain, u_h, u_exact)
-        dofs = u_h.function_space.dofmap.index_map.size_global
+        dofs = problem.V.dofmap.index_map.size_global + problem.L0.dofmap.index_map.size_global
         num_cells = domain.topology.index_map(domain.topology.dim).size_global
 
         l2_rate = -2 * math.log(prev_l2 / l2) / math.log(prev_dofs / dofs) if prev_l2 else None
@@ -142,6 +145,9 @@ def run_adaptive_convergence_study(N0=8, num_refinements=8, theta=0.5, verbose=F
         row += f" {cont_efficiency:12.2f}"
         print(row)
 
+        dofs_history.append(dofs)
+        eta_gap_history.append(eta_gap_sum)
+
         prev_dofs, prev_l2, prev_h1, prev_rho_h, prev_eta_gap = dofs, l2, h1, rho_h, eta_gap_sum
 
         if it < num_refinements:
@@ -157,6 +163,9 @@ def run_adaptive_convergence_study(N0=8, num_refinements=8, theta=0.5, verbose=F
     print("expected asymptotic rates (vs. h_eff = dofs^-1/2): "
           "L2 ~ 2.00, H1 (broken seminorm) ~ 1.00, "
           "rho_h^2 ~ 2.00.")
+
+    eta_gap_slope, _ = np.polyfit(np.log(dofs_history), np.log(eta_gap_history), 1)
+    print(f"log-log fitted slope of eta(uh,zh) vs dofs: {eta_gap_slope:.4f}")
 
 
 if __name__ == "__main__":

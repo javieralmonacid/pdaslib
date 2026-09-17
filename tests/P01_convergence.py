@@ -101,6 +101,9 @@ def run_convergence_study(Ns=(8, 16, 32, 64), verbose=False):
     header += f" {'eta/rho':>12}"
     print(header)
 
+    dofs_history = []
+    eta_gap_history = []
+
     prev_dofs = prev_l2 = prev_h1 = prev_rho_tot = prev_eta_gap = None
     for N in Ns:
         domain = mesh.create_unit_square(MPI.COMM_SELF, N, N)
@@ -119,7 +122,7 @@ def run_convergence_study(Ns=(8, 16, 32, 64), verbose=False):
 
         l2, h1 = error_norms(domain, u_h, u_exact)
         h = 1.0 / N
-        dofs = u_h.function_space.dofmap.index_map.size_global
+        dofs = problem.V.dofmap.index_map.size_global + problem.L0.dofmap.index_map.size_global
 
         l2_rate = -2 * math.log(prev_l2 / l2) / math.log(prev_dofs / dofs) if prev_l2 else None
         h1_rate = -2 * math.log(prev_h1 / h1) / math.log(prev_dofs / dofs) if prev_h1 else None
@@ -136,10 +139,16 @@ def run_convergence_study(Ns=(8, 16, 32, 64), verbose=False):
         row += f" {cont_efficiency:12.2f}"
         print(row)
 
+        dofs_history.append(dofs)
+        eta_gap_history.append(eta_gap_sum)
+
         prev_dofs, prev_l2, prev_h1, prev_rho_tot, prev_eta_gap = dofs, l2, h1, rho_h, eta_gap_sum
 
     print("expected asymptotic rates: L2 ~ 2.00, H1 (broken seminorm) ~ 1.00, "
           "rho_h^2 ~ 2.00.")
+
+    eta_gap_slope, _ = np.polyfit(np.log(dofs_history), np.log(eta_gap_history), 1)
+    print(f"log-log fitted slope of eta(uh,zh) vs dofs: {eta_gap_slope:.4f}")
 
 
 if __name__ == "__main__":
