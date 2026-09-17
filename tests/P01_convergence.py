@@ -93,32 +93,22 @@ def fmt_rate(rate):
 
 
 def safe_rate(prev, cur):
-    """log2(prev/cur), or None if a rate can't meaningfully be formed.
-
-    The rhoI and rhomD constituent terms aren't sign-definite (only their
-    sum, rho_total^2, is guaranteed >= 0), so guard against non-positive
-    values rather than feeding them to log2.
-    """
+    """log2(prev/cur), or None if a rate can't meaningfully be formed."""
     if prev is None or prev <= 0.0 or cur <= 0.0:
         return None
     return math.log2(prev / cur)
 
 
-RHO_TERMS = ("rho_tot^2", "rhoI", "rhomD")
-
-
 def run_convergence_study(Ns=(8, 16, 32, 64), verbose=False):
     header = f"{'N':>5} {'h':>10} {'dofs':>8} " \
-             f"{'L2 err':>12} {'rate':>7} {'H1 err':>12} {'rate':>7}"
-    for name in RHO_TERMS:
-        header += f" {name:>12} {'rate':>7}"
+             f"{'L2 err':>12} {'rate':>7} {'H1 err':>12} {'rate':>7}" \
+             f" {'rho_tot^2':>12} {'rate':>7}"
     header += f" {'eta_gap^2':>12}"
     header += f" {'rho_tot_cont':>12}"
     header += f" {'gap/rhocont':>12}"
     print(header)
 
-    prev_l2 = prev_h1 = None
-    prev_terms = (None,) * len(RHO_TERMS)
+    prev_l2 = prev_h1 = prev_rho_tot = None
     for N in Ns:
         domain = mesh.create_unit_square(MPI.COMM_SELF, N, N)
         f, uD, chi, xi, u_exact = make_case(domain)
@@ -129,14 +119,14 @@ def run_convergence_study(Ns=(8, 16, 32, 64), verbose=False):
         if verbose:
             u_h, mup, mum = problem.primal_solution()
             zh = problem.dual_solution(u_h, mup, mum)
-            terms = problem.primal_dual_error_squared(u_exact, u_h, z_exact, zh)
+            rho_tot, _, _ = problem.primal_dual_error_h(u_exact, u_h, z_exact, zh)
             terms_cont = problem.primal_dual_error_squared_cont(u_exact, u_h, z_exact, zh)
             _, eta_gap_sum = problem.gap_estimator_local(u_h, zh)
         else:
             with contextlib.redirect_stdout(io.StringIO()):
                 u_h, mup, mum = problem.primal_solution()
                 zh = problem.dual_solution(u_h, mup, mum)
-                terms = problem.primal_dual_error_squared(u_exact, u_h, z_exact, zh)
+                rho_tot, _, _ = problem.primal_dual_error_h(u_exact, u_h, z_exact, zh)
                 terms_cont = problem.primal_dual_error_squared_cont(u_exact, u_h, z_exact, zh)
                 _, eta_gap_sum = problem.gap_estimator_local(u_h, zh)
 
@@ -148,23 +138,22 @@ def run_convergence_study(Ns=(8, 16, 32, 64), verbose=False):
 
         l2_rate = math.log2(prev_l2 / l2) if prev_l2 else None
         h1_rate = math.log2(prev_h1 / h1) if prev_h1 else None
-        term_rates = [safe_rate(p, t) for p, t in zip(prev_terms, terms)]
+        rho_tot_rate = safe_rate(prev_rho_tot, rho_tot)
 
         row = f"{N:5d} {h:10.4e} {dofs:8d} " \
               f"{l2:12.4e} {fmt_rate(l2_rate):>7} " \
-              f"{h1:12.4e} {fmt_rate(h1_rate):>7}"
-        for t, r in zip(terms, term_rates):
-            row += f" {t:12.4e} {fmt_rate(r):>7}"
+              f"{h1:12.4e} {fmt_rate(h1_rate):>7}" \
+              f" {rho_tot:12.4e} {fmt_rate(rho_tot_rate):>7}"
         row += f" {eta_gap_sum:12.4e}"
         row += f" {rho_tot_cont:12.4e}"
         cont_efficiency = eta_gap_sum / rho_tot_cont if rho_tot_cont != 0.0 else float("nan")
         row += f" {cont_efficiency:12.2f}"
         print(row)
 
-        prev_l2, prev_h1, prev_terms = l2, h1, terms
+        prev_l2, prev_h1, prev_rho_tot = l2, h1, rho_tot
 
     print("expected asymptotic rates: L2 ~ 2.00, H1 (broken seminorm) ~ 1.00, "
-          "rho_tot^2 ~ 2.00 (rhoI and rhomD should sum to it).")
+          "rho_tot^2 ~ 2.00.")
 
 
 if __name__ == "__main__":

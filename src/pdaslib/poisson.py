@@ -310,11 +310,19 @@ class DoubleObstaclePoisson:
 
         return eta_local, np.sum(eta_local)
 
-    def primal_dual_error_squared(self, u, uh, z, zh):
-        """Computes the primal-dual error rho_{total,h}^2.
+    def primal_dual_error_h(self, u, uh, z, zh):
+        r"""Computes the discrete primal-dual error using CR/RT projections.
 
-        Returns rho_{total,h}^2, rho_{I,h}^2, and rho_{-D,h}^2.
-        All terms should be positive. Furthermore:
+        Let (u,z) and (uh,zh) be the exact and discrete solution pairs. This
+        function evaluates:
+
+            \rho_{total,h}^2(\Pi_h^{cr} u, \Pi_h^{rt} z)
+                = rho_{I,h}^2 + rho_{-D,h}^2
+                = I_h^{cr}(\Pi_h^{cr} u) - I_h^{cr}(uh)
+                + D_h^{rt}(zh) - D_h^{rt}(\Pi_h^{rt} z).
+        
+        It returns rho_{total,h}^2, rho_{I,h}^2, and rho_{-D,h}^2.
+        All three terms should be positive. Furthermore:
             rho_{total,h}^2 = rho_{I,h}^2 + rho_{-D,h}^2.
         """
         L0 = self.L0
