@@ -104,6 +104,7 @@ def run_adaptive_convergence_study(N0=8, num_refinements=8, theta=0.5, verbose=F
     header += f" {'eta(uh,zh)':>12} {'rate':>7}"
     header += f" {'rho(uh,zh)':>12}"
     header += f" {'eta/rho':>12}"
+    header += f" {'I(uh)':>12} {'D(zh)':>12} {'|I(uh)-D(zh)|':>13}"
     print(header)
 
     domain = mesh.create_unit_square(MPI.COMM_SELF, N0, N0)
@@ -125,6 +126,8 @@ def run_adaptive_convergence_study(N0=8, num_refinements=8, theta=0.5, verbose=F
             rho_h, _, _ = problem.primal_dual_error_h(u_exact, u_h, z_exact, zh)
             rho, _, _ = problem.primal_dual_error(u_exact, u_h, z_exact, zh)
             eta_local, eta_gap_sum = problem.gap_estimator_local(u_h, zh)
+            I_h = np.sum(problem.energy_primal(u_h))
+            D_h = np.sum(problem.energy_dual(zh, u_exact))
 
         l2, h1 = error_norms(domain, u_h, u_exact)
         dofs = problem.V.dofmap.index_map.size_global + problem.L0.dofmap.index_map.size_global
@@ -143,6 +146,7 @@ def run_adaptive_convergence_study(N0=8, num_refinements=8, theta=0.5, verbose=F
         row += f" {rho:12.4e}"
         cont_efficiency = eta_gap_sum / rho if rho != 0.0 else float("nan")
         row += f" {cont_efficiency:12.2f}"
+        row += f" {I_h:12.4e} {D_h:12.4e} {abs(I_h - D_h):13.4e}"
         print(row)
 
         dofs_history.append(dofs)

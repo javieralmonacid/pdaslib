@@ -271,6 +271,51 @@ class DoubleObstaclePoisson:
 
         return u_out, mup, mum
 
+    def energy_primal(self, uh):
+        r"""Evaluates the continuous energy I(v), for v \in K.
+        """
+        # Post-process uh for conformity
+        uh = node_average(uh)
+
+        # Ensure that uh lives in K
+        uh = clip_to_obstacles(uh, self.chi, self.xi)
+
+        grad_uh = ufl.grad(uh)
+        L0 = self.L0
+        wh = ufl.TestFunction(L0)
+        I1 = fem.assemble_vector(
+            fem.form(0.5 * ufl.inner(grad_uh, grad_uh) * wh * ufl.dx(domain=self.mesh))
+        ).array.copy()
+        I2 = fem.assemble_vector(
+            fem.form(-ufl.inner(self.f, uh) * wh * ufl.dx(domain=self.mesh))
+        ).array.copy()
+
+        return I1 + I2
+
+    def energy_dual(self, zh, uD):
+        r"""Evaluates the continuous energy D(y) for y \in H(div;\Omega)
+        """
+        L0 = self.L0
+        wh = ufl.TestFunction(L0)
+        n = ufl.FacetNormal(self.mesh)
+        
+        D1 = fem.assemble_vector(
+            fem.form(-0.5 * ufl.inner(zh, zh) * wh * ufl.dx(domain=self.mesh))
+        ).array.copy()
+
+        qh = ufl.div(zh) + self.f
+        etah = self._obstacle_selector_continuous(qh)
+
+        D2 = fem.assemble_vector(
+            fem.form(ufl.inner(-qh, etah) * wh * ufl.dx(domain=self.mesh))
+        ).array.copy()
+
+        D3 = fem.assemble_vector(
+            fem.form(uD * ufl.inner(zh, n) * wh * ufl.ds(domain=self.mesh))
+        ).array.copy()
+
+        return D1 + D2 + D3
+
     def gap_estimator_local(self, uh, zh):
         r"""Evaluates the continuous estimator eta_{gap}^2.
 

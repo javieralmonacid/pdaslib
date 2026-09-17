@@ -99,6 +99,7 @@ def run_convergence_study(Ns=(8, 16, 32, 64), verbose=False):
     header += f" {'eta(uh,zh)':>12} {'rate':>7}"
     header += f" {'rho(uh,zh)':>12}"
     header += f" {'eta/rho':>12}"
+    header += f" {'I(uh)':>12} {'D(zh)':>12} {'|I(uh)-D(zh)|':>13}"
     print(header)
 
     dofs_history = []
@@ -119,6 +120,8 @@ def run_convergence_study(Ns=(8, 16, 32, 64), verbose=False):
             rho_h, _, _ = problem.primal_dual_error_h(u_exact, u_h, z_exact, zh)
             rho, _, _ = problem.primal_dual_error(u_exact, u_h, z_exact, zh)
             _, eta_gap_sum = problem.gap_estimator_local(u_h, zh)
+            I_h = np.sum(problem.energy_primal(u_h))
+            D_h = np.sum(problem.energy_dual(zh, u_exact))
 
         l2, h1 = error_norms(domain, u_h, u_exact)
         h = 1.0 / N
@@ -137,6 +140,7 @@ def run_convergence_study(Ns=(8, 16, 32, 64), verbose=False):
         row += f" {rho:12.4e}"
         cont_efficiency = eta_gap_sum / rho if rho != 0.0 else float("nan")
         row += f" {cont_efficiency:12.2f}"
+        row += f" {I_h:12.4e} {D_h:12.4e} {abs(I_h - D_h):13.4e}"
         print(row)
 
         dofs_history.append(dofs)
