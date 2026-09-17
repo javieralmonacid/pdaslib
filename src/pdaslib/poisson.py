@@ -272,9 +272,15 @@ class DoubleObstaclePoisson:
         return u_out, mup, mum
 
     def gap_estimator_local(self, uh, zh):
-        """Evaluates the continuous estimator eta_{gap}^2
-        at the discrete pair (uh, zh). Returns an array
-        with the local (per cell) evaluation.
+        r"""Evaluates the continuous estimator eta_{gap}^2.
+
+        Although this estimator can be evaluated at any
+            uh \in K \subset H^1(\Omega), zh \in H(div; Omega),
+        the a posteriori error estimator requires uh and zh to be
+        the discrete solution pair. For this reason, uh is
+        postprocessed and clipped, to ensure uh \in K. 
+        The function returns an array with the local (per cell) 
+        evaluation.
         """
         L0 = self.L0
         wh = ufl.TestFunction(L0)
