@@ -88,7 +88,6 @@ class DoubleObstaclePoisson:
         self.Q = fem.functionspace(_mesh, basix.ufl.element("RT", cell_name, 1))
         self.L0 = fem.functionspace(_mesh, ("DG", 0))
         self.L0d = fem.functionspace(_mesh, ("DG", 0, (self.gdim,)))
-        self.L1d = fem.functionspace(_mesh, ("DG", 1, (self.gdim,)))
 
         # Obstacles and Dirichlet data interpolated onto CR dofs (facet
         # midpoints), plus their DG0 projections, needed repeatedly by
@@ -129,7 +128,7 @@ class DoubleObstaclePoisson:
         Phid = project(x, self.L0d)
         lam = mup - mum
 
-        return project(ufl.grad(u) + (lam - self.f_h) / self.gdim * (x - Phid), self.L1d)
+        return project(ufl.grad(u) + (lam - self.f_h) / self.gdim * (x - Phid), self.Q)
 
     def primal_solution(self):
         """Primal-dual active-set / semismooth Newton solve of the double
