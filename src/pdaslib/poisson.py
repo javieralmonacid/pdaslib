@@ -90,14 +90,12 @@ class DoubleObstaclePoisson:
         self.L0d = fem.functionspace(_mesh, ("DG", 0, (self.gdim,)))
 
         # Obstacles and Dirichlet data interpolated onto CR dofs (facet
-        # midpoints), plus their DG0 projections, needed repeatedly by
-        # primal_solution and the estimators.
-        self.chi_h = fem.Function(self.V)
-        self.chi_h.interpolate(fem.Expression(chi, self.V.element.interpolation_points))
-        self.xi_h = fem.Function(self.V)
-        self.xi_h.interpolate(fem.Expression(xi, self.V.element.interpolation_points))
-        self.uD_h = fem.Function(self.V)
-        self.uD_h.interpolate(fem.Expression(uD, self.V.element.interpolation_points))
+        # averages, i.e. Pi^{cr}_h -- eq. 2.3), plus their DG0
+        # projections, needed repeatedly by primal_solution and the
+        # estimators.
+        self.chi_h = cr_interpolant(chi, self.V)
+        self.xi_h = cr_interpolant(xi, self.V)
+        self.uD_h = cr_interpolant(uD, self.V)
 
         self.chi_hp = project(self.chi_h, self.L0)
         self.xi_hp = project(self.xi_h, self.L0)
