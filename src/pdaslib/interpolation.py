@@ -23,7 +23,98 @@
 
 import basix
 import numpy as np
-from dolfinx import fem
+import ufl
+from dolfinx import fem, mesh
+
+
+def cr_interpolant(v, V):
+    r"""Canonical Crouzeix-Raviart quasi-interpolant Pi^{cr}_h v.
+
+    Returns the degree-1 CR fem.Function whose value at each facet dof
+    is the facet average <v>_S := |S|^{-1} int_S v ds, matching the
+    definition
+
+        Pi^{cr}_h v := sum_S <v>_S phi_S
+
+    used throughout the paper. This is *not* the same operator as
+    calling `fem.Function.interpolate` on a CR space: basix implements
+    that as point evaluation at the facet midpoint, which agrees with
+    the facet average only when v is affine along the facet.
+
+    `v` may be any UFL expression of the spatial coordinate (e.g. an
+    obstacle or a Dirichlet datum) on the mesh underlying `V`.
+
+    Facet averages are computed by assembling against test functions on
+    a facet submesh (whose cells are exactly the mesh's facets), rather
+    than against the CR basis itself, since <v>_S generally needs
+    genuine facet quadrature -- there is no way to isolate a single
+    facet's average from a CR-basis-weighted integral without solving a
+    (dense, in the interior) system first.
+    """
+    domain = V.mesh
+    tdim = domain.topology.dim
+    fdim = tdim - 1
+
+    domain.topology.create_connectivity(fdim, tdim)
+    domain.topology.create_connectivity(tdim, fdim)
+    num_facets = domain.topology.index_map(fdim).size_local
+    facets = np.arange(num_facets, dtype=np.int32)
+
+    facet_mesh, facet_emap = mesh.create_submesh(domain, fdim, facets)[:2]
+    Vbar = fem.functionspace(facet_mesh, ("Discontinuous Lagrange", 0))
+    wh = ufl.TestFunction(Vbar)
+
+    # Facet integral of v, and of 1 (i.e. the facet measure), against
+    # the facet-submesh DG0 test function -- exterior facets need no
+    # restriction, interior ones need a one-sided restriction on both
+    # v (defined via the parent mesh) and wh (defined on the facet
+    # submesh) for the form compiler, even though v is single-valued.
+    L = v * wh * ufl.ds(domain=domain) + v("+") * wh("+") * ufl.dS(domain=domain)
+    b = fem.assemble_vector(fem.form(L, entity_maps=[facet_emap]))
+    Lm = 1.0 * wh * ufl.ds(domain=domain) + 1.0 * wh("+") * ufl.dS(domain=domain)
+    bm = fem.assemble_vector(fem.form(Lm, entity_maps=[facet_emap]))
+    facet_avg = b.array / bm.array
+
+    # Map facet-submesh dof -> global facet index -> CR dof. The facet
+    # submesh was built from `facets = arange(num_facets)`, so submesh
+    # cell i is exactly global facet i; and CR local dof i sits on the
+    # facet opposite local vertex i, the same local numbering the mesh
+    # topology uses for cell-facet connectivity (as in `node_average`).
+    c2f = domain.topology.connectivity(tdim, fdim)
+    num_cells = domain.topology.index_map(tdim).size_local
+    c2f_array = c2f.array.reshape(num_cells, tdim + 1)
+    submesh_dofs = Vbar.dofmap.list[:, 0]
+    cr_dofs = V.dofmap.list
+
+    vh = fem.Function(V)
+    vh.x.array[cr_dofs.ravel()] = facet_avg[submesh_dofs[c2f_array.ravel()]]
+    return vh
+
+
+def rt_interpolant(y, Q):
+    r"""Canonical Raviart-Thomas quasi-interpolant Pi^{rt}_h y.
+
+    Returns the degree-1 (lowest-order) RT fem.Function
+
+        Pi^{rt}_h y := sum_S <y.n_S>_S psi_S
+
+    with <y.n_S>_S := |S|^{-1} int_S y.n_S ds the facet-normal average,
+    matching the paper's definition.
+
+    Unlike the CR case, basix's own `interpolate` on the RT space
+    already implements this operator: its dof functionals are genuine
+    facet-normal moments int_S y.n_S ds (not point evaluations), and
+    the average-vs-integral normalization is exactly cancelled by the
+    corresponding rescaling of the dual basis, so the two conventions
+    represent the same function. This wrapper exists so call sites
+    name the operator they mean and don't reach for the generic L2
+    projection `project(y, Q)` instead, which does *not* satisfy the
+    commuting property div(Pi^{rt}_h y) = Pi_h(div y) (eq. 2.7) that
+    the div-based dual quantities in `poisson.py` rely on.
+    """
+    yh = fem.Function(Q)
+    yh.interpolate(fem.Expression(y, Q.element.interpolation_points))
+    return yh
 
 
 def node_average(uh):

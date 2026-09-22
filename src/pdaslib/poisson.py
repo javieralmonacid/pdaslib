@@ -52,7 +52,7 @@ from dolfinx import fem, mesh
 from dolfinx.fem.petsc import LinearProblem, assemble_matrix
 from scipy.sparse.linalg import spsolve
 
-from pdaslib.interpolation import clip_to_obstacles, node_average
+from pdaslib.interpolation import clip_to_obstacles, cr_interpolant, node_average, rt_interpolant
 
 
 def project(v, target_space):
@@ -370,18 +370,18 @@ class DoubleObstaclePoisson:
             rho_{total,h}^2 = rho_{I,h}^2 + rho_{-D,h}^2.
         """
         L0 = self.L0
-        u_p = project(u, self.V)
-        z_p = project(z, self.Q)
+        uint = cr_interpolant(u, self.V)
+        zint = rt_interpolant(z, self.Q)
 
         wh = ufl.TestFunction(L0)
 
         #----------------------------------------------
         # rho^2_I terms
         rhoI_1 = fem.assemble_vector(
-            fem.form(0.5 * ufl.inner(ufl.grad(u_p - uh), ufl.grad(u_p-uh)) * wh * ufl.dx(domain=self.mesh))
+            fem.form(0.5 * ufl.inner(ufl.grad(uint - uh), ufl.grad(uint-uh)) * wh * ufl.dx(domain=self.mesh))
         ).array.copy()
 
-        udiff_p = project(uh - u_p, L0)
+        udiff_p = project(uh - uint, L0)
         rhoI_2 = fem.assemble_vector(
             fem.form(ufl.inner(ufl.div(zh) + self.f_h, udiff_p) * wh * ufl.dx(domain=self.mesh))
         ).array.copy()
@@ -389,7 +389,7 @@ class DoubleObstaclePoisson:
 
         #----------------------------------------------
         # rho^2_{-D} terms
-        zdiff_p = project(z_p - zh, self.L0d)
+        zdiff_p = project(zint - zh, self.L0d)
         rhomD_1 = fem.assemble_vector(
             fem.form(0.5 * ufl.inner(zdiff_p, zdiff_p) * wh * ufl.dx(domain=self.mesh))
         ).array.copy()
