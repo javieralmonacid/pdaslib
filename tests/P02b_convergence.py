@@ -108,7 +108,7 @@ def mark_and_refine(domain, eta_local, theta):
     return refined_domain
 
 
-def run_adaptive_convergence_study(N0=8, num_refinements=8, theta=0.5, verbose=False):
+def run_adaptive_convergence_study(N0=8, num_refinements=15, theta=0.5, verbose=False):
     header = f"{'it':>5} {'cells':>8} {'dofs':>8} " \
              f"{'u L2 err':>12} {'rate':>7} {'u H1 err':>12} {'rate':>7}" \
              f" {'rho_h(u,z)':>12} {'rate':>7}"
