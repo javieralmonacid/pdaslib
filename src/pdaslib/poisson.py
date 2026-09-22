@@ -414,6 +414,9 @@ class DoubleObstaclePoisson:
         directly against the continuous pair (u, z) rather than their FE
         projections onto V/Q.
         """
+        uh = node_average(uh)
+        uh = clip_to_obstacles(uh, self.chi, self.xi)
+
         dx = ufl.dx(domain=self.mesh)
 
         rho_I_squared = fem.assemble_scalar(
