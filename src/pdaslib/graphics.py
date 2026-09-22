@@ -17,13 +17,18 @@ _MESHIO_CELL_TYPE = {
 }
 
 
-def output_vtu(uh, filename, name=None):
+def output_vtu(uh, filename, name=None, extra_fields=None):
     """Write the scalar field `uh` to a single .vtu file for ParaView.
 
     uh is L2-projected onto continuous piecewise-linear (CG1) Lagrange
     elements first: Crouzeix-Raviart functions (dofs at facet midpoints,
     only weakly continuous across cells) aren't vertex-based, so they
     can't be written as vtu point data directly.
+
+    extra_fields, if given, is a dict mapping field name to any UFL
+    expression (e.g. a fem.Function, fem.Constant, or a function of the
+    spatial coordinate); each is interpolated onto CG1 and included as
+    additional point data alongside `uh`.
     """
     domain = uh.function_space.mesh
     cell_name = domain.topology.cell_name()
@@ -37,9 +42,15 @@ def output_vtu(uh, filename, name=None):
     cells = P1.dofmap.list
     field_name = name if name is not None else uh.name
 
+    point_data = {field_name: u_p1.x.array}
+    for extra_name, expr in (extra_fields or {}).items():
+        expr_p1 = fem.Function(P1)
+        expr_p1.interpolate(fem.Expression(expr, P1.element.interpolation_points))
+        point_data[extra_name] = expr_p1.x.array
+
     mesh_io = meshio.Mesh(
         points,
         [(_MESHIO_CELL_TYPE[cell_name], cells)],
-        point_data={field_name: u_p1.x.array},
+        point_data=point_data,
     )
     meshio.write(filename, mesh_io)

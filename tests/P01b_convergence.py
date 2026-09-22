@@ -162,7 +162,10 @@ def run_adaptive_convergence_study(N0=8, num_refinements=8, theta=0.5, verbose=F
 
             u_avg = node_average(u_h)
             u_avg = clip_to_obstacles(u_avg, chi, xi)
-            output_vtu(u_avg, output_dir / "P01b_convergence.vtu", name="uh")
+            output_vtu(
+                u_avg, output_dir / "P01b_convergence.vtu", name="uh",
+                extra_fields={"chi": chi, "xi": xi},
+            )
 
     print("expected asymptotic rates (vs. h_eff = dofs^-1/2): "
           "L2 ~ 2.00, H1 (broken seminorm) ~ 1.00, "
