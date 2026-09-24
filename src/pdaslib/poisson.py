@@ -52,7 +52,9 @@ from dolfinx import fem, mesh
 from dolfinx.fem.petsc import LinearProblem, assemble_matrix
 from scipy.sparse.linalg import spsolve
 
-from pdaslib.interpolation import clip_to_obstacles, cr_interpolant, node_average, rt_interpolant
+from pdaslib.interpolation import (
+    QUADRATURE_METADATA, clip_to_obstacles, cr_interpolant, node_average, rt_interpolant,
+)
 
 
 def project(v, target_space):
@@ -61,8 +63,8 @@ def project(v, target_space):
     """
     w = ufl.TrialFunction(target_space)
     q = ufl.TestFunction(target_space)
-    a = ufl.inner(w, q) * ufl.dx
-    L = ufl.inner(v, q) * ufl.dx
+    a = ufl.inner(w, q) * ufl.dx(metadata=QUADRATURE_METADATA)
+    L = ufl.inner(v, q) * ufl.dx(metadata=QUADRATURE_METADATA)
     problem = LinearProblem(a, L, bcs=[], petsc_options_prefix="pdaslib_project_")
     return problem.solve()
 
@@ -183,12 +185,12 @@ class DoubleObstaclePoisson:
         ph = ufl.TrialFunction(L0)
 
         # Stiffness matrix
-        s = ufl.inner(ufl.grad(uh), ufl.grad(vh)) * ufl.dx
+        s = ufl.inner(ufl.grad(uh), ufl.grad(vh)) * ufl.dx(metadata=QUADRATURE_METADATA)
         S_sparse = assemble_csr(s)
         S_fNodes = S_sparse[fNodes, :][:, fNodes]
 
         # L0-CR mass matrix (exact via midpoint quadrature)
-        p = ufl.inner(ph, vh) * ufl.dx
+        p = ufl.inner(ph, vh) * ufl.dx(metadata=QUADRATURE_METADATA)
         P_sparse = assemble_csr(p)
         P_fNodes = P_sparse[fNodes, :]
 
@@ -281,10 +283,10 @@ class DoubleObstaclePoisson:
         L0 = self.L0
         wh = ufl.TestFunction(L0)
         I1 = fem.assemble_vector(
-            fem.form(0.5 * ufl.inner(grad_uh, grad_uh) * wh * ufl.dx(domain=self.mesh))
+            fem.form(0.5 * ufl.inner(grad_uh, grad_uh) * wh * ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA))
         ).array.copy()
         I2 = fem.assemble_vector(
-            fem.form(-ufl.inner(self.f, uh) * wh * ufl.dx(domain=self.mesh))
+            fem.form(-ufl.inner(self.f, uh) * wh * ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA))
         ).array.copy()
 
         return I1 + I2
@@ -297,18 +299,18 @@ class DoubleObstaclePoisson:
         n = ufl.FacetNormal(self.mesh)
         
         D1 = fem.assemble_vector(
-            fem.form(-0.5 * ufl.inner(zh, zh) * wh * ufl.dx(domain=self.mesh))
+            fem.form(-0.5 * ufl.inner(zh, zh) * wh * ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA))
         ).array.copy()
 
         qh = ufl.div(zh) + self.f
         etah = self._obstacle_selector_continuous(qh)
 
         D2 = fem.assemble_vector(
-            fem.form(ufl.inner(-qh, etah) * wh * ufl.dx(domain=self.mesh))
+            fem.form(ufl.inner(-qh, etah) * wh * ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA))
         ).array.copy()
 
         D3 = fem.assemble_vector(
-            fem.form(uD * ufl.inner(zh, n) * wh * ufl.ds(domain=self.mesh))
+            fem.form(uD * ufl.inner(zh, n) * wh * ufl.ds(domain=self.mesh, metadata=QUADRATURE_METADATA))
         ).array.copy()
 
         return D1 + D2 + D3
@@ -336,7 +338,7 @@ class DoubleObstaclePoisson:
         # First term
         grad_uh = ufl.grad(uh)
         eta1 = fem.assemble_vector(
-            fem.form(0.5 * ufl.inner(grad_uh - zh, grad_uh - zh) * wh * ufl.dx(domain=self.mesh))
+            fem.form(0.5 * ufl.inner(grad_uh - zh, grad_uh - zh) * wh * ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA))
         ).array.copy()
 
         # Second term
@@ -344,7 +346,7 @@ class DoubleObstaclePoisson:
         etah = self._obstacle_selector_continuous(qh)
 
         eta2 = fem.assemble_vector(
-            fem.form(qh * (etah - uh) * wh * ufl.dx(domain=self.mesh))
+            fem.form(qh * (etah - uh) * wh * ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA))
         ).array.copy()
 
         # Complete estimator
@@ -376,12 +378,12 @@ class DoubleObstaclePoisson:
         #----------------------------------------------
         # rho^2_I terms
         rhoI_1 = fem.assemble_vector(
-            fem.form(0.5 * ufl.inner(ufl.grad(uint - uh), ufl.grad(uint-uh)) * wh * ufl.dx(domain=self.mesh))
+            fem.form(0.5 * ufl.inner(ufl.grad(uint - uh), ufl.grad(uint-uh)) * wh * ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA))
         ).array.copy()
 
         udiff_p = project(uh - uint, L0)
         rhoI_2 = fem.assemble_vector(
-            fem.form(ufl.inner(ufl.div(zh) + self.f_h, udiff_p) * wh * ufl.dx(domain=self.mesh))
+            fem.form(ufl.inner(ufl.div(zh) + self.f_h, udiff_p) * wh * ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA))
         ).array.copy()
         #----------------------------------------------
 
@@ -389,7 +391,7 @@ class DoubleObstaclePoisson:
         # rho^2_{-D} terms
         zdiff_p = project(zint - zh, self.L0d)
         rhomD_1 = fem.assemble_vector(
-            fem.form(0.5 * ufl.inner(zdiff_p, zdiff_p) * wh * ufl.dx(domain=self.mesh))
+            fem.form(0.5 * ufl.inner(zdiff_p, zdiff_p) * wh * ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA))
         ).array.copy()
 
         # Below we use the RT identity div(\Pi_h^{rt} z) = \Pi_h(div(z))
@@ -398,7 +400,7 @@ class DoubleObstaclePoisson:
         etah = self._obstacle_selector(qh)
         uh_p = project(uh, L0)
         rhomD_2 = fem.assemble_vector(
-            fem.form(ufl.inner(qh, etah - uh_p) * wh * ufl.dx(domain=self.mesh))
+            fem.form(ufl.inner(qh, etah - uh_p) * wh * ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA))
         ).array.copy()
         #----------------------------------------------
 
@@ -417,7 +419,7 @@ class DoubleObstaclePoisson:
         uh = node_average(uh)
         uh = clip_to_obstacles(uh, self.chi, self.xi)
 
-        dx = ufl.dx(domain=self.mesh)
+        dx = ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA)
 
         rho_I_squared = fem.assemble_scalar(
             fem.form(

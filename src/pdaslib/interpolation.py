@@ -26,6 +26,12 @@ import numpy as np
 import ufl
 from dolfinx import fem, mesh
 
+# Quadrature degree used by every integral in pdaslib. Fixed rather than
+# left to UFL's per-form estimate, so that quantities compared against
+# each other (e.g. eta_gap vs rho) are integrated with the same rule.
+QUADRATURE_DEGREE = 6
+QUADRATURE_METADATA = {"quadrature_degree": QUADRATURE_DEGREE}
+
 
 def cr_interpolant(v, V):
     r"""Canonical Crouzeix-Raviart quasi-interpolant Pi^{cr}_h v.
@@ -69,9 +75,9 @@ def cr_interpolant(v, V):
     # restriction, interior ones need a one-sided restriction on both
     # v (defined via the parent mesh) and wh (defined on the facet
     # submesh) for the form compiler, even though v is single-valued.
-    L = v * wh * ufl.ds(domain=domain) + v("+") * wh("+") * ufl.dS(domain=domain)
+    L = v * wh * ufl.ds(domain=domain, metadata=QUADRATURE_METADATA) + v("+") * wh("+") * ufl.dS(domain=domain, metadata=QUADRATURE_METADATA)
     b = fem.assemble_vector(fem.form(L, entity_maps=[facet_emap]))
-    Lm = 1.0 * wh * ufl.ds(domain=domain) + 1.0 * wh("+") * ufl.dS(domain=domain)
+    Lm = 1.0 * wh * ufl.ds(domain=domain, metadata=QUADRATURE_METADATA) + 1.0 * wh("+") * ufl.dS(domain=domain, metadata=QUADRATURE_METADATA)
     bm = fem.assemble_vector(fem.form(Lm, entity_maps=[facet_emap]))
     facet_avg = b.array / bm.array
 
