@@ -92,7 +92,7 @@ def fmt_rate(rate):
     return "    --" if rate is None else f"{rate:6.2f}"
 
 
-def run_convergence_study(Ns=(8, 16, 32, 64), verbose=False):
+def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
     header = f"{'N':>5} {'h':>10} {'dofs':>8} " \
              f"{'u L2 err':>12} {'rate':>7} {'u H1 err':>12} {'rate':>7}" \
              f" {'rho_h(u,z)':>12} {'rate':>7}"
