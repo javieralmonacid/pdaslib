@@ -43,7 +43,7 @@
     (u, lambda) via the Marini formula.
 """
 
-import basix.ufl
+import basix.ufl # noqa: I001
 import dolfinx.cpp.mesh as cpp_mesh
 import numpy as np
 import scipy.sparse as sp
@@ -323,8 +323,24 @@ class DoubleObstaclePoisson:
         the a posteriori error estimator requires uh and zh to be
         the discrete solution pair. For this reason, uh is
         postprocessed and clipped, to ensure uh \in K. 
-        The function returns an array with the local (per cell) 
+        The function returns an array with the local (per cell)
         evaluation.
+        """
+        eta1, eta2 = self.gap_estimator_terms_local(uh, zh)
+
+        # Complete estimator
+        eta_local = eta1 + eta2
+
+        return eta_local, np.sum(eta_local)
+
+    def gap_estimator_terms_local(self, uh, zh):
+        r"""Per-cell evaluation of the two terms of eta_{gap}^2,
+
+            eta1 = (1/2) ||grad(uh) - zh||^2_T,
+            eta2 = (div(zh) + f, eta - uh)_T,
+
+        returned separately (eta_{gap}^2 = eta1 + eta2). uh is
+        post-processed and clipped as in `gap_estimator_local`.
         """
         L0 = self.L0
         wh = ufl.TestFunction(L0)
@@ -349,10 +365,7 @@ class DoubleObstaclePoisson:
             fem.form(qh * (etah - uh) * wh * ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA))
         ).array.copy()
 
-        # Complete estimator
-        eta_local = eta1 + eta2
-
-        return eta_local, np.sum(eta_local)
+        return eta1, eta2
 
     def primal_dual_error_h(self, u, uh, z, zh):
         r"""Computes the discrete primal-dual error using CR/RT projections.
