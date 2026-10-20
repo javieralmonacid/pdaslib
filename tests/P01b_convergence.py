@@ -29,8 +29,8 @@ import ufl
 from dolfinx import mesh, fem, default_scalar_type
 
 from pdaslib import DoubleObstaclePoisson
-from pdaslib.graphics import output_vtu
-from pdaslib.interpolation import clip_to_obstacles, node_average
+from pdaslib.graphics import output_vtu_discontinuous
+from pdaslib.interpolation import node_average
 from pdaslib.marking import mark_dorfler
 from dolfinx.mesh import mark_maximum
 
@@ -211,18 +211,20 @@ def run_adaptive_convergence_study(N0=8, num_refinements=15, theta=0.5, verbose=
 
         prev, prev_dofs = cur, dofs
 
+        # Per-step VTU: u is the raw CR solution (its jumps are visible),
+        # u_avg its node-averaged (continuous P1) version
+        lam_h = fem.Function(problem.L0)
+        lam_h.x.array[:] = mup.x.array - mum.x.array
+        vtu_dir = Path(__file__).parent / "output" / "P01b_vtu"
+        vtu_dir.mkdir(parents=True, exist_ok=True)
+        output_vtu_discontinuous(
+            vtu_dir / f"P01b_{it:02d}.vtu", domain,
+            point_fields={"u": u_h, "u_avg": node_average(u_h), "chi": chi, "xi": xi, "z": zh},
+            cell_fields={"lambda": lam_h},
+        )
+
         if it < num_refinements:
             domain = mark_and_refine(domain, eta_local, theta)
-        else:
-            output_dir = Path(__file__).parent / "output"
-            output_dir.mkdir(exist_ok=True)
-
-            u_avg = node_average(u_h)
-            u_avg = clip_to_obstacles(u_avg, chi, xi)
-            output_vtu(
-                u_avg, output_dir / "P01b_convergence.vtu", name="uh",
-                extra_fields={"chi": chi, "xi": xi},
-            )
 
     # I(u) of the exact solution, evaluated on the finest mesh
     I_exact = exact_primal_energy(domain, f, u_exact)

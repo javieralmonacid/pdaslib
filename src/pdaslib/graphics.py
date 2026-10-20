@@ -7,6 +7,7 @@ instead writes exactly one .vtu file, via meshio.
 """
 
 import meshio
+import numpy as np
 from dolfinx import fem
 
 from pdaslib.poisson import project
@@ -52,5 +53,58 @@ def output_vtu(uh, filename, name=None, extra_fields=None):
         points,
         [(_MESHIO_CELL_TYPE[cell_name], cells)],
         point_data=point_data,
+    )
+    meshio.write(filename, mesh_io)
+
+
+def output_vtu_discontinuous(filename, domain, point_fields=None, cell_fields=None):
+    """Write fields to a single .vtu file on a cell-wise discontinuous mesh.
+
+    Every cell gets its own copy of its vertices, so piecewise-linear
+    fields that jump across facets (Crouzeix-Raviart, Raviart-Thomas, ...)
+    are written exactly, with their discontinuities visible in ParaView.
+
+    point_fields maps a name to a scalar or vector UFL expression (e.g. a
+    fem.Function, fem.Constant, or a function of the spatial coordinate);
+    each is interpolated cell by cell onto discontinuous piecewise-linear
+    (DG1) elements. Vectors are padded to 3 components for ParaView.
+
+    cell_fields maps a name to a cell-wise constant (DG0) fem.Function,
+    written as cell data.
+    """
+    cell_name = domain.topology.cell_name()
+    if cell_name not in _MESHIO_CELL_TYPE:
+        raise NotImplementedError(f"cell type '{cell_name}' not supported")
+
+    DG1 = fem.functionspace(domain, ("DG", 1))
+    points = DG1.tabulate_dof_coordinates()
+    cells = DG1.dofmap.list
+
+    def interpolate_dg1(expr):
+        expr_dg1 = fem.Function(DG1)
+        expr_dg1.interpolate(fem.Expression(expr, DG1.element.interpolation_points))
+        return expr_dg1.x.array.copy()
+
+    point_data = {}
+    for name, expr in (point_fields or {}).items():
+        shape = expr.ufl_shape
+        if shape == ():
+            point_data[name] = interpolate_dg1(expr)
+        else:
+            components = [interpolate_dg1(expr[i]) for i in range(shape[0])]
+            components += [np.zeros_like(components[0])] * (3 - len(components))
+            point_data[name] = np.column_stack(components)
+
+    # Cell i of the meshio mesh is cell i of `domain` (rows of the DG1 dofmap)
+    cell_data = {}
+    for name, func in (cell_fields or {}).items():
+        cell_dofs = func.function_space.dofmap.list[:, 0]
+        cell_data[name] = [func.x.array[cell_dofs]]
+
+    mesh_io = meshio.Mesh(
+        points,
+        [(_MESHIO_CELL_TYPE[cell_name], cells)],
+        point_data=point_data,
+        cell_data=cell_data,
     )
     meshio.write(filename, mesh_io)

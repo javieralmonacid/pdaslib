@@ -47,6 +47,8 @@ import ufl
 from dolfinx import mesh, fem, default_scalar_type
 
 from pdaslib import DoubleObstaclePoisson
+from pdaslib.graphics import output_vtu_discontinuous
+from pdaslib.interpolation import node_average
 
 
 def exact_solution_ufl(x):
@@ -152,7 +154,7 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
     # previous values of the quantities whose rate is reported
     prev = dict.fromkeys(["u_h1", "z_hdiv", "rho_h", "eta", "eta1", "eta2"])
     prev_dofs = None
-    for N in Ns:
+    for step, N in enumerate(Ns):
         domain = mesh.create_unit_square(MPI.COMM_SELF, N, N)
         f, uD, chi, xi, u_exact = make_case(domain)
         problem = DoubleObstaclePoisson(domain, "CR", f, uD, chi, xi)
@@ -204,6 +206,18 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
         eta_gap_history.append(eta_gap_sum)
 
         prev, prev_dofs = cur, dofs
+
+        # Per-step VTU: u is the raw CR solution (its jumps are visible),
+        # u_avg its node-averaged (continuous P1) version
+        lam_h = fem.Function(problem.L0)
+        lam_h.x.array[:] = mup.x.array - mum.x.array
+        vtu_dir = Path(__file__).parent / "output" / "P01_vtu"
+        vtu_dir.mkdir(parents=True, exist_ok=True)
+        output_vtu_discontinuous(
+            vtu_dir / f"P01_{step:02d}.vtu", domain,
+            point_fields={"u": u_h, "u_avg": node_average(u_h), "chi": chi, "xi": xi, "z": zh},
+            cell_fields={"lambda": lam_h},
+        )
 
     # I(u) of the exact solution, evaluated on the finest mesh
     I_exact = exact_primal_energy(domain, f, u_exact)
