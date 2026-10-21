@@ -14,10 +14,11 @@ Since the mesh is no longer uniform, there is no single h to rate
 against; errors are instead rated against dofs**-1/2, the effective
 mesh size h_eff of a uniform mesh with the same number of dofs -- so
 the printed rates are directly comparable to the ones in
-P02_convergence.py (~2 for L2, ~1 for H1 under optimal adaptivity).
+P02_convergence.py (~2 for u and ~1 for z in L2 under optimal adaptivity).
 """
 
-import contextlib
+import contextlib  # noqa: I001
+import csv
 import io
 import math
 from pathlib import Path
@@ -28,8 +29,8 @@ import ufl
 from dolfinx import mesh, fem, default_scalar_type
 
 from pdaslib import DoubleObstaclePoisson
-from pdaslib.graphics import output_vtu
-from pdaslib.interpolation import clip_to_obstacles, node_average
+from pdaslib.graphics import output_vtu_discontinuous
+from pdaslib.interpolation import node_average
 from pdaslib.marking import mark_dorfler
 from dolfinx.mesh import mark_maximum
 
@@ -72,22 +73,52 @@ def make_case(domain,
     return f, uD, chi, xi, u_exact
 
 
-def error_norms(domain, u_h, u_exact):
-    """L2 norm and broken-H1 seminorm of u_h - u_exact."""
-    dx = ufl.dx(metadata={"quadrature_degree": 8})
-    diff = u_h - u_exact
-    l2_local = fem.assemble_scalar(fem.form(ufl.inner(diff, diff) * dx))
-    h1_local = fem.assemble_scalar(
-        fem.form(ufl.inner(ufl.grad(diff), ufl.grad(diff)) * dx)
+def exact_primal_energy(domain, f, u_exact, quadrature_degree=12):
+    """I(u) = int 1/2 |grad u|^2 - f u dx of the exact solution, with a
+    high-order quadrature rule."""
+    dx = ufl.dx(domain=domain, metadata={"quadrature_degree": quadrature_degree})
+    form = fem.form(
+        (0.5 * ufl.inner(ufl.grad(u_exact), ufl.grad(u_exact)) - f * u_exact) * dx
     )
+    return domain.comm.allreduce(fem.assemble_scalar(form), op=MPI.SUM)
+
+
+def error_norms(domain, u_h, u_exact, z_h, z_exact):
+    """L2 norms of u_h - u_exact and z_h - z_exact."""
+    dx = ufl.dx(metadata={"quadrature_degree": 8})
+    eu = u_h - u_exact
+    ez = z_h - z_exact
+    forms = {
+        "u_l2": ufl.inner(eu, eu) * dx,
+        "z_l2": ufl.inner(ez, ez) * dx,
+    }
     comm = domain.comm
-    l2 = math.sqrt(comm.allreduce(l2_local, op=MPI.SUM))
-    h1 = math.sqrt(comm.allreduce(h1_local, op=MPI.SUM))
-    return l2, h1
+    return tuple(
+        math.sqrt(comm.allreduce(fem.assemble_scalar(fem.form(a)), op=MPI.SUM))
+        for a in forms.values()
+    )
+
+
+def conv_rate(prev, cur, prev_dofs, dofs):
+    """Rate w.r.t. h_eff ~ dofs^(-1/2); None on the first mesh or if
+    either value is not positive."""
+    if prev is None or prev <= 0.0 or cur <= 0.0:
+        return None
+    return -2 * math.log(prev / cur) / math.log(prev_dofs / dofs)
 
 
 def fmt_rate(rate):
-    return "    --" if rate is None else f"{rate:6.2f}"
+    return f"{'--':>5}" if rate is None else f"{rate:5.2f}"
+
+
+def write_csv(path, records):
+    """Write the convergence table (list of dicts, one per row) to `path`
+    at full precision; rates that are not defined are left empty."""
+    path.parent.mkdir(exist_ok=True)
+    with open(path, "w", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=list(records[0]))
+        writer.writeheader()
+        writer.writerows(records)
 
 
 def mark_and_refine(domain, eta_local, theta):
@@ -109,14 +140,24 @@ def mark_and_refine(domain, eta_local, theta):
 
 
 def run_adaptive_convergence_study(N0=8, num_refinements=15, theta=0.5, verbose=False):
-    header = f"{'it':>5} {'cells':>8} {'dofs':>8} " \
-             f"{'u L2 err':>12} {'rate':>7} {'u H1 err':>12} {'rate':>7}" \
-             f" {'rho_h(u,z)':>12} {'rate':>7}"
-    header += f" {'eta(uh,zh)':>12} {'rate':>7}"
-    header += f" {'rho(uh,zh)':>12}"
-    header += f" {'eta/rho':>12}"
-    header += f" {'I(uh)':>12} {'D(zh)':>12} {'|I(uh)-D(zh)|':>13}"
-    print(header)
+    # (label, is_rate) for each column after n (iteration number, from 1) and dofs
+    columns = [
+        ("u L2", False), ("rate", True),
+        ("z L2", False), ("rate", True),
+        ("rho_h", False), ("rate", True),
+        ("eta", False), ("rate", True),
+        ("eta1", False), ("rate", True),
+        ("eta2", False), ("rate", True),
+        ("I(uh)", False),
+        ("D(zh)", False),
+        ("I(u)", False),
+        ("|I-D|", False),
+        ("rho", False),
+        ("rho/eta", False),
+    ]
+    header = f"{'n':>5} {'dofs':>8}" + "".join(
+        f" {label:>5}" if is_rate else f" {label:>11}" for label, is_rate in columns
+    )
 
     domain = mesh.create_rectangle(
         MPI.COMM_SELF, [np.array([-1.0, -1.0]), np.array([1.0, 1.0])], [N0, N0]
@@ -124,8 +165,12 @@ def run_adaptive_convergence_study(N0=8, num_refinements=15, theta=0.5, verbose=
 
     dofs_history = []
     eta_gap_history = []
+    records = []
+    rows = []  # printed after the loop, once I(u) is known
 
-    prev_dofs = prev_l2 = prev_h1 = prev_rho_h = prev_eta_gap = None
+    # previous values of the quantities whose rate is reported
+    prev = dict.fromkeys(["u_l2", "z_l2", "rho_h", "eta", "eta1", "eta2"])
+    prev_dofs = None
     for it in range(num_refinements + 1):
         f, uD, chi, xi, u_exact = make_case(domain)
         problem = DoubleObstaclePoisson(domain, "CR", f, uD, chi, xi)
@@ -138,51 +183,77 @@ def run_adaptive_convergence_study(N0=8, num_refinements=15, theta=0.5, verbose=
             zh = problem.dual_solution(u_h, mup, mum)
             rho_h, _, _ = problem.primal_dual_error_h(u_exact, u_h, z_exact, zh)
             rho, _, _ = problem.primal_dual_error(u_exact, u_h, z_exact, zh)
-            eta_local, eta_gap_sum = problem.gap_estimator_local(u_h, zh)
+            eta1_local, eta2_local = problem.gap_estimator_terms_local(u_h, zh)
             I_h = np.sum(problem.energy_primal(u_h))
             D_h = np.sum(problem.energy_dual(zh, u_exact))
 
-        l2, h1 = error_norms(domain, u_h, u_exact)
+        eta_local = eta1_local + eta2_local
+        eta1, eta2 = np.sum(eta1_local), np.sum(eta2_local)
+        eta_gap_sum = eta1 + eta2
+        u_l2, z_l2 = error_norms(domain, u_h, u_exact, zh, z_exact)
         dofs = problem.V.dofmap.index_map.size_global + problem.L0.dofmap.index_map.size_global
-        num_cells = domain.topology.index_map(domain.topology.dim).size_global
 
-        l2_rate = -2 * math.log(prev_l2 / l2) / math.log(prev_dofs / dofs) if prev_l2 else None
-        h1_rate = -2 * math.log(prev_h1 / h1) / math.log(prev_dofs / dofs) if prev_h1 else None
-        rho_tot_rate = -2 * math.log(prev_rho_h / rho_h) / math.log(prev_dofs / dofs) if prev_rho_h else None
-        eta_gap_rate = -2 * math.log(prev_eta_gap / eta_gap_sum) / math.log(prev_dofs / dofs) if prev_eta_gap else None
+        cur = {"u_l2": u_l2, "z_l2": z_l2,
+               "rho_h": rho_h, "eta": eta_gap_sum, "eta1": eta1, "eta2": eta2}
+        rate = {k: conv_rate(prev[k], v, prev_dofs, dofs) for k, v in cur.items()}
 
-        row = f"{it:5d} {num_cells:8d} {dofs:8d} " \
-              f"{l2:12.4e} {fmt_rate(l2_rate):>7} " \
-              f"{h1:12.4e} {fmt_rate(h1_rate):>7}" \
-              f" {rho_h:12.4e} {fmt_rate(rho_tot_rate):>7}"
-        row += f" {eta_gap_sum:12.4e} {fmt_rate(eta_gap_rate):>7}"
-        row += f" {rho:12.4e}"
-        cont_efficiency = eta_gap_sum / rho if rho != 0.0 else float("nan")
-        row += f" {cont_efficiency:12.2f}"
-        row += f" {I_h:12.4e} {D_h:12.4e} {abs(I_h - D_h):13.4e}"
-        print(row)
+        row = f"{it + 1:5d} {dofs:8d}"
+        for k in ["u_l2", "z_l2", "rho_h", "eta", "eta1", "eta2"]:
+            row += f" {cur[k]:11.4e} {fmt_rate(rate[k])}"
+        row += f" {I_h:11.4e} {D_h:11.4e}"
+        row_tail = f" {abs(I_h - D_h):11.4e} {rho:11.4e} {rho / eta_gap_sum:11.4f}"
+        rows.append((row, row_tail))
+        records.append({
+            "n": it + 1, "dofs": dofs,
+            "u_L2": u_l2, "u_L2_rate": rate["u_l2"],
+            "z_L2": z_l2, "z_L2_rate": rate["z_l2"],
+            "rho_h": rho_h, "rho_h_rate": rate["rho_h"],
+            "eta": eta_gap_sum, "eta_rate": rate["eta"],
+            "eta1": eta1, "eta1_rate": rate["eta1"],
+            "eta2": eta2, "eta2_rate": rate["eta2"],
+            "I_uh": I_h,
+            "D_zh": D_h,
+            "I_u": None,  # filled in after the loop
+            "I_minus_D": abs(I_h - D_h),
+            "rho": rho,
+            "rho_over_eta": rho / eta_gap_sum,
+        })
 
         dofs_history.append(dofs)
         eta_gap_history.append(eta_gap_sum)
 
-        prev_dofs, prev_l2, prev_h1, prev_rho_h, prev_eta_gap = dofs, l2, h1, rho_h, eta_gap_sum
+        prev, prev_dofs = cur, dofs
+
+        # Per-step VTU: u is the raw CR solution (its jumps are visible),
+        # u_avg its node-averaged (continuous P1) version
+        lam_h = fem.Function(problem.L0)
+        lam_h.x.array[:] = mup.x.array - mum.x.array
+        vtu_dir = Path(__file__).parent / "output" / "P02b_vtu"
+        vtu_dir.mkdir(parents=True, exist_ok=True)
+        output_vtu_discontinuous(
+            vtu_dir / f"P02b_{it + 1:02d}.vtu", domain,
+            point_fields={"u": u_h, "u_avg": node_average(u_h), "chi": chi, "xi": xi, "z": zh},
+            cell_fields={"lambda": lam_h},
+        )
 
         if it < num_refinements:
             domain = mark_and_refine(domain, eta_local, theta)
-        else:
-            output_dir = Path(__file__).parent / "output"
-            output_dir.mkdir(exist_ok=True)
 
-            u_avg = node_average(u_h)
-            u_avg = clip_to_obstacles(u_avg, chi, xi)
-            output_vtu(
-                u_avg, output_dir / "P02b_convergence.vtu", name="uh",
-                extra_fields={"chi": chi, "xi": xi},
-            )
+    # I(u) of the exact solution, evaluated on the finest mesh
+    I_exact = exact_primal_energy(domain, f, u_exact)
+    for record in records:
+        record["I_u"] = I_exact
+
+    print(header)
+    for row, row_tail in rows:
+        print(row + f" {I_exact:11.4e}" + row_tail)
+
+    csv_path = Path(__file__).parent / "output" / "P02b_convergence.csv"
+    write_csv(csv_path, records)
+    print(f"table written to {csv_path}")
 
     print("expected asymptotic rates (vs. h_eff = dofs^-1/2): "
-          "L2 ~ 2.00, H1 (broken seminorm) ~ 1.00, "
-          "rho_h^2 ~ 2.00.")
+          "u L2 ~ 2.00, z L2 ~ 1.00, rho_h^2 ~ 2.00.")
 
     eta_gap_slope, _ = np.polyfit(np.log(dofs_history), np.log(eta_gap_history), 1)
     print(f"log-log fitted slope of eta(uh,zh) vs dofs: {eta_gap_slope:.4f}")
