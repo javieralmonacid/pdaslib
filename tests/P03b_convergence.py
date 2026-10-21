@@ -26,16 +26,14 @@ from mpi4py import MPI
 import numpy as np
 from dolfinx import mesh
 
+from dolfinx import fem
+
 from pdaslib import DoubleObstaclePoisson
-from pdaslib.graphics import output_vtu
-from pdaslib.interpolation import clip_to_obstacles, node_average
+from pdaslib.graphics import output_vtu_discontinuous
+from pdaslib.interpolation import node_average
 from pdaslib.marking import mark_dorfler
 
-from P03_convergence import make_case, safe_rate
-
-
-def fmt_rate(rate):
-    return "    --" if rate is None else f"{rate:6.2f}"
+from P03_convergence import fmt_rate, make_case, safe_rate, write_csv
 
 
 def mark_and_refine(domain, eta_local, theta):
@@ -56,9 +54,19 @@ def mark_and_refine(domain, eta_local, theta):
 
 
 def run_adaptive_convergence_study(N0=8, num_refinements=19, theta=0.5, verbose=False):
-    header = f"{'it':>5} {'cells':>8} {'dofs':>8}"
-    header += f" {'eta(uh,zh)':>12} {'rate':>7}"
-    header += f" {'I(uh)':>12} {'D(zh)':>12} {'|I(uh)-D(zh)|':>13}"
+    # (label, is_rate) for each column after n (iteration number, from 1) and dofs -- only quantities
+    # that need no exact solution (no u/z errors, rho_h, rho or I(u))
+    columns = [
+        ("eta", False), ("rate", True),
+        ("eta1", False), ("rate", True),
+        ("eta2", False), ("rate", True),
+        ("I(uh)", False),
+        ("D(zh)", False),
+        ("|I-D|", False),
+    ]
+    header = f"{'n':>5} {'dofs':>8}" + "".join(
+        f" {label:>5}" if is_rate else f" {label:>11}" for label, is_rate in columns
+    )
     print(header)
 
     domain = mesh.create_rectangle(
@@ -67,8 +75,11 @@ def run_adaptive_convergence_study(N0=8, num_refinements=19, theta=0.5, verbose=
 
     dofs_history = []
     eta_gap_history = []
+    records = []
 
-    prev_dofs = prev_eta_gap = None
+    # previous values of the quantities whose rate is reported
+    prev = dict.fromkeys(["eta", "eta1", "eta2"])
+    prev_dofs = None
     for it in range(num_refinements + 1):
         f, uD, chi, xi = make_case(domain)
         problem = DoubleObstaclePoisson(domain, "CR", f, uD, chi, xi)
@@ -77,37 +88,56 @@ def run_adaptive_convergence_study(N0=8, num_refinements=19, theta=0.5, verbose=
         with silence:
             u_h, mup, mum = problem.primal_solution()
             zh = problem.dual_solution(u_h, mup, mum)
-            eta_local, eta_gap_sum = problem.gap_estimator_local(u_h, zh)
+            eta1_local, eta2_local = problem.gap_estimator_terms_local(u_h, zh)
             I_h = np.sum(problem.energy_primal(u_h))
             D_h = np.sum(problem.energy_dual(zh, uD))
 
+        eta_local = eta1_local + eta2_local
+        eta1, eta2 = np.sum(eta1_local), np.sum(eta2_local)
+        eta_gap_sum = eta1 + eta2
         dofs = problem.V.dofmap.index_map.size_global + problem.L0.dofmap.index_map.size_global
-        num_cells = domain.topology.index_map(domain.topology.dim).size_global
 
-        eta_gap_rate = safe_rate(prev_eta_gap, eta_gap_sum, prev_dofs, dofs)
+        cur = {"eta": eta_gap_sum, "eta1": eta1, "eta2": eta2}
+        rate = {k: safe_rate(prev[k], v, prev_dofs, dofs) for k, v in cur.items()}
 
-        row = f"{it:5d} {num_cells:8d} {dofs:8d}"
-        row += f" {eta_gap_sum:12.4e} {fmt_rate(eta_gap_rate):>7}"
-        row += f" {I_h:12.4e} {D_h:12.4e} {abs(I_h - D_h):13.4e}"
+        row = f"{it + 1:5d} {dofs:8d}"
+        for k in ["eta", "eta1", "eta2"]:
+            row += f" {cur[k]:11.4e} {fmt_rate(rate[k])}"
+        row += f" {I_h:11.4e} {D_h:11.4e} {abs(I_h - D_h):11.4e}"
         print(row)
+        records.append({
+            "n": it + 1, "dofs": dofs,
+            "eta": eta_gap_sum, "eta_rate": rate["eta"],
+            "eta1": eta1, "eta1_rate": rate["eta1"],
+            "eta2": eta2, "eta2_rate": rate["eta2"],
+            "I_uh": I_h,
+            "D_zh": D_h,
+            "I_minus_D": abs(I_h - D_h),
+        })
 
         dofs_history.append(dofs)
         eta_gap_history.append(eta_gap_sum)
 
-        prev_dofs, prev_eta_gap = dofs, eta_gap_sum
+        prev, prev_dofs = cur, dofs
+
+        # Per-step VTU: u is the raw CR solution (its jumps are visible),
+        # u_avg its node-averaged (continuous P1) version
+        lam_h = fem.Function(problem.L0)
+        lam_h.x.array[:] = mup.x.array - mum.x.array
+        vtu_dir = Path(__file__).parent / "output" / "P03b_vtu"
+        vtu_dir.mkdir(parents=True, exist_ok=True)
+        output_vtu_discontinuous(
+            vtu_dir / f"P03b_{it + 1:02d}.vtu", domain,
+            point_fields={"u": u_h, "u_avg": node_average(u_h), "chi": chi, "xi": xi, "z": zh},
+            cell_fields={"lambda": lam_h},
+        )
 
         if it < num_refinements:
             domain = mark_and_refine(domain, eta_local, theta)
-        else:
-            output_dir = Path(__file__).parent / "output"
-            output_dir.mkdir(exist_ok=True)
 
-            u_avg = node_average(u_h)
-            u_avg = clip_to_obstacles(u_avg, chi, xi)
-            output_vtu(
-                u_avg, output_dir / "P03b_convergence.vtu", name="uh",
-                extra_fields={"chi": chi, "xi": xi},
-            )
+    csv_path = Path(__file__).parent / "output" / "P03b_convergence.csv"
+    write_csv(csv_path, records)
+    print(f"table written to {csv_path}")
 
     n_fit = 10
     dofs_arr = np.array(dofs_history[-n_fit:])

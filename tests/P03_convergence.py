@@ -1,24 +1,24 @@
 """
 Uniform-refinement convergence study with an unknown exact solution.
 
-Domain Omega = (-1.5, 1.5)^2, uD = 0, and obstacles
+Domain Omega = (-2, 2)^2, uD = 0, and obstacles
 
-    chi(x,y) = max{0, min{min{x+1, 1/2, 1-x}, min{y+1, 1/2, 1-y}}},
+    chi(x,y) = max{0, min{min{x+3/2, 1/2, 3/2-x}, min{y+3/2, 1/2, 3/2-y}}},
     xi = 3/4,
 
 i.e. chi is a flat-topped "tent" (height 1/2 on the central square
-[-1/2,1/2]^2, sloping down to 0 outside [-1,1]^2, so chi = 0 already
+[-1,1]^2, sloping down to 0 outside [-3/2,3/2]^2, so chi = 0 already
 on all of dOmega) capped by the ceiling xi = 3/4. chi's own flat top
 only reaches 1/2 < 3/4, so with f = 0 the upper obstacle would never
 bind -- nothing pushes u above chi.
 
-The source f is a disk bump, f = 6 on {x^2+y^2 < 0.4^2} and f = 0
+The source f is a disk bump, f = 5/2 on {x^2+y^2 < (1/2)^2} and f = 0
 outside it, rather than a constant: a uniform f strong enough to push
 the center up to xi already clears chi everywhere else too (checked
 numerically -- there is no constant f giving contact with both
 obstacles at once, since chi's pull, max height 1/2, is weak compared
 to what it takes to reach xi = 3/4). Concentrating the push into a
-disk smaller than chi's own footprint [-1,1]^2 lets the center get
+disk smaller than chi's own footprint [-3/2,3/2]^2 lets the center get
 shoved through to xi while the membrane still relaxes back down onto
 chi's slopes further out, giving genuine double contact: u = chi on
 part of the lower slopes, u = xi on a central cap, u free elsewhere.
@@ -30,7 +30,7 @@ only needs the discrete pair and the problem data, so it is still
 computed and used to track convergence.
 
 Unlike the smooth benchmarks (P00-P02), chi here is only Lipschitz --
-piecewise affine with creases along x,y = +-1/2, +-1, not affine on a
+piecewise affine with creases along x,y = +-1, +-3/2, not affine on a
 cell straddling one. Lemma 3.7's nonnegativity of eta_gap's local
 terms assumes the conforming reconstruction uh lies in K everywhere,
 not just at the mesh vertices where it is clipped; on a cell crossing
@@ -42,7 +42,8 @@ The rate/slope helpers below skip non-positive values rather than
 feeding them to log().
 """
 
-import contextlib
+import contextlib  # noqa: I001
+import csv
 import io
 import math
 from pathlib import Path
@@ -53,12 +54,12 @@ import ufl
 from dolfinx import mesh, fem, default_scalar_type
 
 from pdaslib import DoubleObstaclePoisson
-from pdaslib.graphics import output_vtu
-from pdaslib.interpolation import clip_to_obstacles, node_average
+from pdaslib.graphics import output_vtu_discontinuous
+from pdaslib.interpolation import node_average
 
 
 def chi_ufl(x):
-    """Flat-topped tent obstacle, height 1/2 on [-1/2,1/2]^2, 0 outside [-1,1]^2."""
+    """Flat-topped tent obstacle, height 1/2 on [-1,1]^2, 0 outside [-3/2,3/2]^2."""
     tent_x = ufl.min_value(ufl.min_value(x[0] + 1.5, 0.5), 1.5 - x[0])
     tent_y = ufl.min_value(ufl.min_value(x[1] + 1.5, 0.5), 1.5 - x[1])
     return ufl.max_value(0.0, ufl.min_value(tent_x, tent_y))
@@ -81,7 +82,17 @@ def make_case(domain):
 
 
 def fmt_rate(rate):
-    return "    --" if rate is None else f"{rate:6.2f}"
+    return f"{'--':>5}" if rate is None else f"{rate:5.2f}"
+
+
+def write_csv(path, records):
+    """Write the convergence table (list of dicts, one per row) to `path`
+    at full precision; rates that are not defined are left empty."""
+    path.parent.mkdir(exist_ok=True)
+    with open(path, "w", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=list(records[0]))
+        writer.writeheader()
+        writer.writerows(records)
 
 
 def safe_rate(prev, cur, prev_dofs, dofs):
@@ -96,16 +107,29 @@ def safe_rate(prev, cur, prev_dofs, dofs):
 
 
 def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
-    header = f"{'N':>5} {'h':>10} {'dofs':>8}"
-    header += f" {'eta(uh,zh)':>12} {'rate':>7}"
-    header += f" {'I(uh)':>12} {'D(zh)':>12} {'|I(uh)-D(zh)|':>13}"
+    # (label, is_rate) for each column after n (iteration number, from 1) and dofs -- only quantities
+    # that need no exact solution (no u/z errors, rho_h, rho or I(u))
+    columns = [
+        ("eta", False), ("rate", True),
+        ("eta1", False), ("rate", True),
+        ("eta2", False), ("rate", True),
+        ("I(uh)", False),
+        ("D(zh)", False),
+        ("|I-D|", False),
+    ]
+    header = f"{'n':>5} {'dofs':>8}" + "".join(
+        f" {label:>5}" if is_rate else f" {label:>11}" for label, is_rate in columns
+    )
     print(header)
 
     dofs_history = []
     eta_gap_history = []
+    records = []
 
-    prev_dofs = prev_eta_gap = None
-    for N in Ns:
+    # previous values of the quantities whose rate is reported
+    prev = dict.fromkeys(["eta", "eta1", "eta2"])
+    prev_dofs = None
+    for step, N in enumerate(Ns):
         domain = mesh.create_rectangle(
             MPI.COMM_SELF, [np.array([-2, -2]), np.array([2, 2])], [N, N]
         )
@@ -116,35 +140,52 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
         with silence:
             u_h, mup, mum = problem.primal_solution()
             zh = problem.dual_solution(u_h, mup, mum)
-            _, eta_gap_sum = problem.gap_estimator_local(u_h, zh)
+            eta1_local, eta2_local = problem.gap_estimator_terms_local(u_h, zh)
             I_h = np.sum(problem.energy_primal(u_h))
             D_h = np.sum(problem.energy_dual(zh, uD))
 
-        h = 3.0 / N
+        eta1, eta2 = np.sum(eta1_local), np.sum(eta2_local)
+        eta_gap_sum = eta1 + eta2
         dofs = problem.V.dofmap.index_map.size_global + problem.L0.dofmap.index_map.size_global
 
-        eta_gap_rate = safe_rate(prev_eta_gap, eta_gap_sum, prev_dofs, dofs)
+        cur = {"eta": eta_gap_sum, "eta1": eta1, "eta2": eta2}
+        rate = {k: safe_rate(prev[k], v, prev_dofs, dofs) for k, v in cur.items()}
 
-        row = f"{N:5d} {h:10.4e} {dofs:8d}"
-        row += f" {eta_gap_sum:12.4e} {fmt_rate(eta_gap_rate):>7}"
-        row += f" {I_h:12.4e} {D_h:12.4e} {abs(I_h - D_h):13.4e}"
+        row = f"{step + 1:5d} {dofs:8d}"
+        for k in ["eta", "eta1", "eta2"]:
+            row += f" {cur[k]:11.4e} {fmt_rate(rate[k])}"
+        row += f" {I_h:11.4e} {D_h:11.4e} {abs(I_h - D_h):11.4e}"
         print(row)
+        records.append({
+            "n": step + 1, "dofs": dofs,
+            "eta": eta_gap_sum, "eta_rate": rate["eta"],
+            "eta1": eta1, "eta1_rate": rate["eta1"],
+            "eta2": eta2, "eta2_rate": rate["eta2"],
+            "I_uh": I_h,
+            "D_zh": D_h,
+            "I_minus_D": abs(I_h - D_h),
+        })
 
         dofs_history.append(dofs)
         eta_gap_history.append(eta_gap_sum)
 
-        prev_dofs, prev_eta_gap = dofs, eta_gap_sum
+        prev, prev_dofs = cur, dofs
 
-        if N == Ns[-1]:
-            output_dir = Path(__file__).parent / "output"
-            output_dir.mkdir(exist_ok=True)
+        # Per-step VTU: u is the raw CR solution (its jumps are visible),
+        # u_avg its node-averaged (continuous P1) version
+        lam_h = fem.Function(problem.L0)
+        lam_h.x.array[:] = mup.x.array - mum.x.array
+        vtu_dir = Path(__file__).parent / "output" / "P03_vtu"
+        vtu_dir.mkdir(parents=True, exist_ok=True)
+        output_vtu_discontinuous(
+            vtu_dir / f"P03_{step + 1:02d}.vtu", domain,
+            point_fields={"u": u_h, "u_avg": node_average(u_h), "chi": chi, "xi": xi, "z": zh},
+            cell_fields={"lambda": lam_h},
+        )
 
-            u_avg = node_average(u_h)
-            u_avg = clip_to_obstacles(u_avg, chi, xi)
-            output_vtu(
-                u_avg, output_dir / "P03_convergence.vtu", name="uh",
-                extra_fields={"chi": chi, "xi": xi},
-            )
+    csv_path = Path(__file__).parent / "output" / "P03_convergence.csv"
+    write_csv(csv_path, records)
+    print(f"table written to {csv_path}")
 
     dofs_arr = np.array(dofs_history)
     eta_arr = np.array(eta_gap_history)
