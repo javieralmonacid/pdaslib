@@ -63,17 +63,19 @@ def exact_primal_energy(domain, f, u_exact, quadrature_degree=12):
 
 
 def error_norms(domain, u_h, u_exact, z_h, z_exact):
-    """L2 norms of u_h - u_exact and z_h - z_exact."""
+    """Squared errors: e(u) = ||u_h - u_exact||_{1,h}^2, the broken H1 norm
+    (L2 part plus the cell-wise gradient, sum over T of ||grad(u_h - u_exact)||_T^2),
+    and e(z) = ||z_h - z_exact||_{L2}^2."""
     dx = ufl.dx(metadata={"quadrature_degree": 8})
     eu = u_h - u_exact
     ez = z_h - z_exact
     forms = {
-        "u_l2": ufl.inner(eu, eu) * dx,
-        "z_l2": ufl.inner(ez, ez) * dx,
+        "e_u": ufl.inner(eu, eu) * dx + ufl.inner(ufl.grad(eu), ufl.grad(eu)) * dx,
+        "e_z": ufl.inner(ez, ez) * dx,
     }
     comm = domain.comm
     return tuple(
-        math.sqrt(comm.allreduce(fem.assemble_scalar(fem.form(a)), op=MPI.SUM))
+        comm.allreduce(fem.assemble_scalar(fem.form(a)), op=MPI.SUM)
         for a in forms.values()
     )
 
@@ -103,8 +105,8 @@ def write_csv(path, records):
 def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
     # (label, is_rate) for each column after n (iteration number, from 1) and dofs
     columns = [
-        ("u L2", False), ("rate", True),
-        ("z L2", False), ("rate", True),
+        ("e(u)", False), ("rate", True),
+        ("e(z)", False), ("rate", True),
         ("rho_h", False), ("rate", True),
         ("eta", False), ("rate", True),
         ("eta1", False), ("rate", True),
@@ -126,7 +128,7 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
     rows = []  # printed after the loop, once I(u) is known
 
     # previous values of the quantities whose rate is reported
-    prev = dict.fromkeys(["u_l2", "z_l2", "rho_h", "eta", "eta1", "eta2"])
+    prev = dict.fromkeys(["e_u", "e_z", "rho_h", "eta", "eta1", "eta2"])
     prev_dofs = None
     for step, N in enumerate(Ns):
         domain = mesh.create_rectangle(
@@ -149,23 +151,23 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
 
         eta1, eta2 = np.sum(eta1_local), np.sum(eta2_local)
         eta_gap_sum = eta1 + eta2
-        u_l2, z_l2 = error_norms(domain, u_h, u_exact, zh, z_exact)
+        e_u, e_z = error_norms(domain, u_h, u_exact, zh, z_exact)
         dofs = problem.V.dofmap.index_map.size_global + problem.L0.dofmap.index_map.size_global
 
-        cur = {"u_l2": u_l2, "z_l2": z_l2,
+        cur = {"e_u": e_u, "e_z": e_z,
                "rho_h": rho_h, "eta": eta_gap_sum, "eta1": eta1, "eta2": eta2}
         rate = {k: conv_rate(prev[k], v, prev_dofs, dofs) for k, v in cur.items()}
 
         row = f"{step + 1:5d} {dofs:8d}"
-        for k in ["u_l2", "z_l2", "rho_h", "eta", "eta1", "eta2"]:
+        for k in ["e_u", "e_z", "rho_h", "eta", "eta1", "eta2"]:
             row += f" {cur[k]:11.4e} {fmt_rate(rate[k])}"
         row += f" {I_h:11.4e} {D_h:11.4e}"
         row_tail = f" {abs(I_h - D_h):11.4e} {rho:11.4e} {rho / eta_gap_sum:11.4f}"
         rows.append((row, row_tail))
         records.append({
             "n": step + 1, "dofs": dofs,
-            "u_L2": u_l2, "u_L2_rate": rate["u_l2"],
-            "z_L2": z_l2, "z_L2_rate": rate["z_l2"],
+            "e_u": e_u, "e_u_rate": rate["e_u"],
+            "e_z": e_z, "e_z_rate": rate["e_z"],
             "rho_h": rho_h, "rho_h_rate": rate["rho_h"],
             "eta": eta_gap_sum, "eta_rate": rate["eta"],
             "eta1": eta1, "eta1_rate": rate["eta1"],
@@ -208,7 +210,7 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
     write_csv(csv_path, records)
     print(f"table written to {csv_path}")
 
-    print("expected asymptotic rates: u L2 ~ 2.00, z L2 ~ 1.00, rho_h^2 ~ 2.00.")
+    print("expected asymptotic rates: e(u) ~ 2.00, e(z) ~ 2.00, rho_h^2 ~ 2.00.")
 
     eta_gap_slope, _ = np.polyfit(np.log(dofs_history), np.log(eta_gap_history), 1)
     print(f"log-log fitted slope of eta(uh,zh) vs dofs: {eta_gap_slope:.4f}")
