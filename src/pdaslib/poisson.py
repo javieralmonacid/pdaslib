@@ -88,6 +88,7 @@ class DoubleObstaclePoisson:
         # of the object.
         self.V = fem.functionspace(_mesh, basix.ufl.element("CR", cell_name, 1))
         self.Q = fem.functionspace(_mesh, basix.ufl.element("RT", cell_name, 1))
+        self.Q2 = fem.functionspace(_mesh, basix.ufl.element("RT", cell_name, 2))
         self.L0 = fem.functionspace(_mesh, ("DG", 0))
         self.L0d = fem.functionspace(_mesh, ("DG", 0, (self.gdim,)))
 
@@ -121,6 +122,58 @@ class DoubleObstaclePoisson:
         nodes, so it needs no projection onto a function space.
         """
         return ufl.conditional(qh >= 0, self.xi, self.chi)
+
+    def flux_correction_rh(self):
+        r"""Cellwise flux correction rh in RT_1 (basix degree 2, one order
+        above self.Q), defined on each cell T by
+
+            rh . n = 0 on every facet of T   (all facet DOFs zero),
+            \int_T rh dx = \int_T f(x) (x - x_T) dx,
+
+        where x_T is the barycenter of T. Since rh is an interior bubble,
+        it is H(div)-conforming globally.
+
+        The interior DOFs of basix's RT element are moments against
+        orthonormal constants on the reference cell, mapped by the
+        contravariant Piola transform, so they are not \int_T rh . e_i dx
+        directly. Instead, on each cell we solve the 2x2 (tdim x tdim)
+        system M c = b with M_ia = \int_T phi_a . e_i dx, phi_a the
+        interior basis functions, and b_i = \int_T f (x - x_T)_i dx.
+        """
+        Q2 = self.Q2
+        tdim = self.mesh.topology.dim
+        num_cells = self.mesh.topology.index_map(tdim).size_local
+        vh = ufl.TestFunction(self.L0d)
+
+        # Global indices of the interior (cell) DOFs, one row per cell
+        interior = Q2.dofmap.dof_layout.entity_dofs(tdim, 0)
+        dofs = Q2.dofmap.list[:num_cells][:, interior]
+
+        # M[T, i, a] = \int_T phi_a . e_i dx
+        M = np.empty((num_cells, self.gdim, len(interior)))
+        phi = fem.Function(Q2)
+        for a in range(len(interior)):
+            phi.x.array[:] = 0.0
+            phi.x.array[dofs[:, a]] = 1.0
+            M[:, :, a] = fem.assemble_vector(
+                fem.form(ufl.inner(phi, vh) * ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA))
+            ).array.reshape(-1, self.gdim)[:num_cells]
+
+        # Barycenters (DG0 interpolation evaluates at the cell midpoint)
+        x = ufl.SpatialCoordinate(self.mesh)
+        x_T = fem.Function(self.L0d)
+        x_T.interpolate(lambda y: y[:self.gdim])
+
+        # b[T, i] = \int_T f (x - x_T)_i dx
+        b = fem.assemble_vector(
+            fem.form(self.f * ufl.inner(x - x_T, vh) * ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA))
+        ).array.reshape(-1, self.gdim)[:num_cells]
+
+        rh = fem.Function(Q2)
+        rh.x.array[dofs] = np.linalg.solve(M, b[:, :, None])[:, :, 0]
+        rh.x.scatter_forward()
+
+        return rh
 
     def dual_solution(self, u, mup, mum):
         """Marini formula to compute the dual solution"""
@@ -315,7 +368,7 @@ class DoubleObstaclePoisson:
 
         return D1 + D2 + D3
 
-    def gap_estimator_local(self, uh, zh):
+    def gap_estimator_local(self, uh, zh, flux_correction=False):
         r"""Evaluates the continuous estimator eta_{gap}^2.
 
         Although this estimator can be evaluated at any
@@ -326,14 +379,14 @@ class DoubleObstaclePoisson:
         The function returns an array with the local (per cell)
         evaluation.
         """
-        eta1, eta2 = self.gap_estimator_terms_local(uh, zh)
+        eta1, eta2 = self.gap_estimator_terms_local(uh, zh, flux_correction)
 
         # Complete estimator
         eta_local = eta1 + eta2
 
         return eta_local, np.sum(eta_local)
 
-    def gap_estimator_terms_local(self, uh, zh):
+    def gap_estimator_terms_local(self, uh, zh, flux_correction=False):
         r"""Per-cell evaluation of the two terms of eta_{gap}^2,
 
             eta1 = (1/2) ||grad(uh) - zh||^2_T,
@@ -351,19 +404,37 @@ class DoubleObstaclePoisson:
         # Ensure that uh lives in K
         uh = clip_to_obstacles(uh, self.chi, self.xi)
 
-        # First term
-        grad_uh = ufl.grad(uh)
-        eta1 = fem.assemble_vector(
-            fem.form(0.5 * ufl.inner(grad_uh - zh, grad_uh - zh) * wh * ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA))
-        ).array.copy()
+        if not flux_correction:
+            # First term
+            grad_uh = ufl.grad(uh)
+            eta1 = fem.assemble_vector(
+                fem.form(0.5 * ufl.inner(grad_uh - zh, grad_uh - zh) * wh * ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA))
+            ).array.copy()
 
-        # Second term
-        qh = ufl.div(zh) + self.f
-        etah = self._obstacle_selector_continuous(qh)
+            # Second term
+            qh = ufl.div(zh) + self.f
+            etah = self._obstacle_selector_continuous(qh)
 
-        eta2 = fem.assemble_vector(
-            fem.form(qh * (etah - uh) * wh * ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA))
-        ).array.copy()
+            eta2 = fem.assemble_vector(
+                fem.form(qh * (etah - uh) * wh * ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA))
+            ).array.copy()
+        else:
+            # Compute correction
+            rh = self.flux_correction_rh()
+
+            # First term
+            grad_uh = ufl.grad(uh)
+            eta1 = fem.assemble_vector(
+                fem.form(0.5 * ufl.inner(grad_uh - zh - rh, grad_uh - zh - rh) * wh * ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA))
+            ).array.copy()
+
+            # Second term
+            qh = ufl.div(zh + rh) + self.f
+            etah = self._obstacle_selector_continuous(qh)
+
+            eta2 = fem.assemble_vector(
+                fem.form(qh * (etah - uh) * wh * ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA))
+            ).array.copy()
 
         return eta1, eta2
 
