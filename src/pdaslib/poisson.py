@@ -183,7 +183,7 @@ class DoubleObstaclePoisson:
 
         return project(ufl.grad(u) + (lam - self.f_h) / self.gdim * (x - Phid), self.Q)
 
-    def primal_solution(self):
+    def primal_solution(self, c_factor=10.0):
         """Primal-dual active-set / semismooth Newton solve of the double
         obstacle problem chi <= u <= xi on Crouzeix-Raviart/DG0.
 
@@ -196,6 +196,11 @@ class DoubleObstaclePoisson:
 
         which collapses to the original single-obstacle active/inactive
         split as xi -> +infinity.
+
+        c = c_factor / p_min**2, p_min the smallest entry of the L0-CR
+        mass matrix. If the iteration cycles instead of converging (e.g.
+        P05 on the L-shape at N = 128 with the default 10), a larger
+        c_factor can fix it (there, 100 converges).
         """
         V = self.V
         L0 = self.L0
@@ -282,7 +287,7 @@ class DoubleObstaclePoisson:
         # monotone. The value of c below may ensure the algorithm
         # does not get stuck. in the while loop. Further testing is
         # needed.
-        c = 10.0 / p_min**2
+        c = c_factor / p_min**2
         print(f"\n{'iter':>6} {'norm_inc':>14}")
         while norm_inc > eps_stop:
             proj_u = P_T_sparse.dot(tu_old)
