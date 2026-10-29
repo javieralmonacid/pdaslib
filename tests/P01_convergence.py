@@ -18,13 +18,22 @@ On the unit square, u depends only on x0 = x[0]:
 u is C1 (value and slope match at every breakpoint), touching chi=0
 tangentially on the first strip and xi=2 tangentially on the last strip,
 so both the mum (chi-active) and mup (xi-active) branches of the solver
-are exercised in a single solve. f is set to -Delta u exactly (computed
-symbolically via ufl, not hand-transcribed), so u is an exact solution
-of the discretized problem's continuous counterpart for any chi <= 0
-and xi >= 2 -- in particular for chi = 0, xi = 2 themselves.
+are exercised in a single solve. To make both constraints bind (strict
+complementarity), the multiplier is
+
+    lambda = -g on x0 < 0.25 (u = chi),  +g on x0 > 0.75 (u = xi),
+    lambda = 0 in between (free set),     g = 10,
+
+and f = -Delta u + lambda (-Delta u computed symbolically via ufl, not
+hand-transcribed): f = -g pushes u down onto chi = 0 on the first strip
+and f = +g pushes it up against xi = 2 on the last, so removing either
+obstacle would change the solution. (With lambda = 0, as originally,
+u is the unconstrained solution and only touches the obstacles.)
 
 Note: u is only C1, not C2 -- its second derivative jumps at x0 = 0.5
-(192 -> -192), so f itself is discontinuous there, and u climbs its full
+(192 -> -192), so f itself is discontinuous there (and, through lambda,
+at x0 = 0.25 and 0.75; all three lie on mesh lines for N divisible by
+4), and u climbs its full
 range 0 -> 2 with a comparatively steep, curved gradient over the middle
 half of the domain. Nevetheless, this function *is* in H2((0,1)x(0,1)),
 and the data, as well as the lower and upper bounds, are in L2((0,1)x(0,1)).
@@ -65,12 +74,15 @@ def exact_solution_ufl(x):
     )
 
 
-def make_case(domain):
-    """Build (f, uD, chi, xi, u_exact) for the P00 manufactured solution."""
+def make_case(domain, g=10.0):
+    """Build (f, uD, chi, xi, u_exact) for the P00 manufactured solution,
+    with multiplier lambda = -g on the chi-contact strip x < 1/4, +g on the
+    xi-contact strip x > 3/4 and 0 on the free set, so both obstacles bind."""
     x = ufl.SpatialCoordinate(domain)
     u_exact = exact_solution_ufl(x)
 
-    f = -ufl.div(ufl.grad(u_exact))
+    lam = ufl.conditional(x[0] < 0.25, -g, ufl.conditional(x[0] > 0.75, g, 0.0))
+    f = -ufl.div(ufl.grad(u_exact)) + lam
     uD = u_exact  # valid everywhere, so it is also correct on the boundary
     chi = fem.Constant(domain, default_scalar_type(0.0))
     xi = fem.Constant(domain, default_scalar_type(2.0))

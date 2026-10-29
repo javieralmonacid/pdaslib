@@ -49,12 +49,15 @@ def exact_solution_ufl(x):
     )
 
 
-def make_case(domain):
-    """Build (f, uD, chi, xi, u_exact) for the P00 manufactured solution."""
+def make_case(domain, g=10.0):
+    """Build (f, uD, chi, xi, u_exact) for the P00 manufactured solution,
+    with multiplier lambda = -g on the chi-contact strip x < 1/4, +g on the
+    xi-contact strip x > 3/4 and 0 on the free set, so both obstacles bind."""
     x = ufl.SpatialCoordinate(domain)
     u_exact = exact_solution_ufl(x)
 
-    f = -ufl.div(ufl.grad(u_exact))
+    lam = ufl.conditional(x[0] < 0.25, -g, ufl.conditional(x[0] > 0.75, g, 0.0))
+    f = -ufl.div(ufl.grad(u_exact)) + lam
     uD = u_exact  # valid everywhere, so it is also correct on the boundary
     chi = fem.Constant(domain, default_scalar_type(0.0))
     xi = fem.Constant(domain, default_scalar_type(2.0))
