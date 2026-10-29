@@ -137,6 +137,9 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
         ("eta", False), ("rate", True),
         ("eta1", False), ("rate", True),
         ("eta2", False), ("rate", True),
+        ("eta_corr", False), ("rate", True),
+        ("eta1_corr", False), ("rate", True),
+        ("eta2_corr", False), ("rate", True),
         ("I(uh)", False),
         ("D(zh)", False),
         ("I(u)", False),
@@ -150,11 +153,13 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
 
     dofs_history = []
     eta_gap_history = []
+    eta_corrected_history = []
     records = []
     rows = []  # printed after the loop, once I(u) is known
 
     # previous values of the quantities whose rate is reported
-    prev = dict.fromkeys(["e_u", "e_z", "rho_h", "eta", "eta1", "eta2"])
+    prev = dict.fromkeys(["e_u", "e_z", "rho_h", "eta", "eta1", "eta2",
+                         "eta_corrected", "eta1_corrected", "eta2_corrected"])
     prev_dofs = None
     for step, N in enumerate(Ns):
         domain = mesh.create_unit_square(MPI.COMM_SELF, N, N)
@@ -170,20 +175,26 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
             rho_h, _, _ = problem.primal_dual_error_h(u_exact, u_h, z_exact, zh)
             rho, _, _ = problem.primal_dual_error(u_exact, u_h, z_exact, zh)
             eta1_local, eta2_local = problem.gap_estimator_terms_local(u_h, zh)
+            eta1c_local, eta2c_local = problem.gap_estimator_terms_local(u_h, zh, flux_correction=True)
             I_h = np.sum(problem.energy_primal(u_h))
             D_h = np.sum(problem.energy_dual(zh, u_exact))
 
         eta1, eta2 = np.sum(eta1_local), np.sum(eta2_local)
         eta_gap_sum = eta1 + eta2
+        eta1_corrected, eta2_corrected = np.sum(eta1c_local), np.sum(eta2c_local)
+        eta_corrected = eta1_corrected + eta2_corrected
         e_u, e_z = error_norms(domain, u_h, u_exact, zh, z_exact)
         dofs = problem.V.dofmap.index_map.size_global + problem.L0.dofmap.index_map.size_global
 
         cur = {"e_u": e_u, "e_z": e_z,
-               "rho_h": rho_h, "eta": eta_gap_sum, "eta1": eta1, "eta2": eta2}
+               "rho_h": rho_h, "eta": eta_gap_sum, "eta1": eta1, "eta2": eta2,
+               "eta_corrected": eta_corrected, "eta1_corrected": eta1_corrected,
+               "eta2_corrected": eta2_corrected}
         rate = {k: conv_rate(prev[k], v, prev_dofs, dofs) for k, v in cur.items()}
 
         row = f"{step + 1:5d} {dofs:8d}"
-        for k in ["e_u", "e_z", "rho_h", "eta", "eta1", "eta2"]:
+        for k in ["e_u", "e_z", "rho_h", "eta", "eta1", "eta2",
+                  "eta_corrected", "eta1_corrected", "eta2_corrected"]:
             row += f" {cur[k]:11.4e} {fmt_rate(rate[k])}"
         row += f" {I_h:11.4e} {D_h:11.4e}"
         row_tail = f" {abs(I_h - D_h):11.4e} {rho:11.4e} {rho / eta_gap_sum:11.4f}"
@@ -196,6 +207,9 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
             "eta": eta_gap_sum, "eta_rate": rate["eta"],
             "eta1": eta1, "eta1_rate": rate["eta1"],
             "eta2": eta2, "eta2_rate": rate["eta2"],
+            "eta_corrected": eta_corrected, "eta_corrected_rate": rate["eta_corrected"],
+            "eta1_corrected": eta1_corrected, "eta1_corrected_rate": rate["eta1_corrected"],
+            "eta2_corrected": eta2_corrected, "eta2_corrected_rate": rate["eta2_corrected"],
             "I_uh": I_h,
             "D_zh": D_h,
             "I_u": None,  # filled in after the loop
@@ -206,6 +220,7 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
 
         dofs_history.append(dofs)
         eta_gap_history.append(eta_gap_sum)
+        eta_corrected_history.append(eta_corrected)
 
         prev, prev_dofs = cur, dofs
 
@@ -238,6 +253,9 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
 
     eta_gap_slope, _ = np.polyfit(np.log(dofs_history), np.log(eta_gap_history), 1)
     print(f"log-log fitted slope of eta(uh,zh) vs dofs: {eta_gap_slope:.4f}")
+
+    eta_corrected_slope, _ = np.polyfit(np.log(dofs_history), np.log(eta_corrected_history), 1)
+    print(f"log-log fitted slope of eta_corrected(uh,zh) vs dofs: {eta_corrected_slope:.4f}")
 
 
 if __name__ == "__main__":

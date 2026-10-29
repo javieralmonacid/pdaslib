@@ -113,6 +113,9 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
         ("eta", False), ("rate", True),
         ("eta1", False), ("rate", True),
         ("eta2", False), ("rate", True),
+        ("eta_corr", False), ("rate", True),
+        ("eta1_corr", False), ("rate", True),
+        ("eta2_corr", False), ("rate", True),
         ("I(uh)", False),
         ("D(zh)", False),
         ("|I-D|", False),
@@ -124,10 +127,11 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
 
     dofs_history = []
     eta_gap_history = []
+    eta_corrected_history = []
     records = []
 
     # previous values of the quantities whose rate is reported
-    prev = dict.fromkeys(["eta", "eta1", "eta2"])
+    prev = dict.fromkeys(["eta", "eta1", "eta2", "eta_corrected", "eta1_corrected", "eta2_corrected"])
     prev_dofs = None
     for step, N in enumerate(Ns):
         domain = mesh.create_rectangle(
@@ -141,18 +145,23 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
             u_h, mup, mum = problem.primal_solution()
             zh = problem.dual_solution(u_h, mup, mum)
             eta1_local, eta2_local = problem.gap_estimator_terms_local(u_h, zh)
+            eta1c_local, eta2c_local = problem.gap_estimator_terms_local(u_h, zh, flux_correction=True)
             I_h = np.sum(problem.energy_primal(u_h))
             D_h = np.sum(problem.energy_dual(zh, uD))
 
         eta1, eta2 = np.sum(eta1_local), np.sum(eta2_local)
         eta_gap_sum = eta1 + eta2
+        eta1_corrected, eta2_corrected = np.sum(eta1c_local), np.sum(eta2c_local)
+        eta_corrected = eta1_corrected + eta2_corrected
         dofs = problem.V.dofmap.index_map.size_global + problem.L0.dofmap.index_map.size_global
 
-        cur = {"eta": eta_gap_sum, "eta1": eta1, "eta2": eta2}
+        cur = {"eta": eta_gap_sum, "eta1": eta1, "eta2": eta2,
+               "eta_corrected": eta_corrected, "eta1_corrected": eta1_corrected,
+               "eta2_corrected": eta2_corrected}
         rate = {k: safe_rate(prev[k], v, prev_dofs, dofs) for k, v in cur.items()}
 
         row = f"{step + 1:5d} {dofs:8d}"
-        for k in ["eta", "eta1", "eta2"]:
+        for k in ["eta", "eta1", "eta2", "eta_corrected", "eta1_corrected", "eta2_corrected"]:
             row += f" {cur[k]:11.4e} {fmt_rate(rate[k])}"
         row += f" {I_h:11.4e} {D_h:11.4e} {abs(I_h - D_h):11.4e}"
         print(row)
@@ -161,6 +170,9 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
             "eta": eta_gap_sum, "eta_rate": rate["eta"],
             "eta1": eta1, "eta1_rate": rate["eta1"],
             "eta2": eta2, "eta2_rate": rate["eta2"],
+            "eta_corrected": eta_corrected, "eta_corrected_rate": rate["eta_corrected"],
+            "eta1_corrected": eta1_corrected, "eta1_corrected_rate": rate["eta1_corrected"],
+            "eta2_corrected": eta2_corrected, "eta2_corrected_rate": rate["eta2_corrected"],
             "I_uh": I_h,
             "D_zh": D_h,
             "I_minus_D": abs(I_h - D_h),
@@ -168,6 +180,7 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
 
         dofs_history.append(dofs)
         eta_gap_history.append(eta_gap_sum)
+        eta_corrected_history.append(eta_corrected)
 
         prev, prev_dofs = cur, dofs
 
@@ -188,16 +201,17 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
     print(f"table written to {csv_path}")
 
     dofs_arr = np.array(dofs_history)
-    eta_arr = np.array(eta_gap_history)
-    positive = eta_arr > 0.0
-    if positive.sum() < len(eta_arr):
-        print(f"note: excluding {(~positive).sum()} non-positive eta(uh,zh) value(s) "
-              "from the log-log fit (coarse-mesh estimator noise near the obstacle's creases)")
-    if positive.sum() >= 2:
-        eta_gap_slope, _ = np.polyfit(np.log(dofs_arr[positive]), np.log(eta_arr[positive]), 1)
-        print(f"log-log fitted slope of eta(uh,zh) vs dofs: {eta_gap_slope:.4f}")
-    else:
-        print("not enough positive eta(uh,zh) values to fit a slope")
+    for name, history in [("eta", eta_gap_history), ("eta_corrected", eta_corrected_history)]:
+        eta_arr = np.array(history)
+        positive = eta_arr > 0.0
+        if positive.sum() < len(eta_arr):
+            print(f"note: excluding {(~positive).sum()} non-positive {name}(uh,zh) value(s) "
+                  "from the log-log fit (coarse-mesh estimator noise near the obstacle's creases)")
+        if positive.sum() >= 2:
+            slope, _ = np.polyfit(np.log(dofs_arr[positive]), np.log(eta_arr[positive]), 1)
+            print(f"log-log fitted slope of {name}(uh,zh) vs dofs: {slope:.4f}")
+        else:
+            print(f"not enough positive {name}(uh,zh) values to fit a slope")
 
 
 if __name__ == "__main__":
