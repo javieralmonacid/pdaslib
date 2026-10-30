@@ -201,6 +201,9 @@ class DoubleObstaclePoisson:
         mass matrix. If the iteration cycles instead of converging (e.g.
         P05 on the L-shape at N = 128 with the default 10), a larger
         c_factor can fix it (there, 100 converges).
+
+        The number of Newton iterations taken is stored in
+        self.newton_iterations.
         """
         V = self.V
         L0 = self.L0
@@ -324,7 +327,10 @@ class DoubleObstaclePoisson:
         mup.x.array[:] = np.maximum(lam.x.array, 0.0)
         mum.x.array[:] = np.maximum(-lam.x.array, 0.0)
 
-        print("\nPrimal solution computed.\n")
+        # iter was incremented once past the last iteration
+        self.newton_iterations = iter - 1
+
+        print(f"\nPrimal solution computed in {self.newton_iterations} Newton iterations.\n")
 
         return u_out, mup, mum
 
