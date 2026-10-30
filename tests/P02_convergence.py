@@ -121,7 +121,7 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
         ("rho", False),
         ("rho/eta", False),
     ]
-    header = f"{'n':>5} {'dofs':>8}" + "".join(
+    header = f"{'n':>5} {'dofs':>8} {'newton':>6}" + "".join(
         f" {label:>5}" if is_rate else f" {label:>11}" for label, is_rate in columns
     )
 
@@ -168,7 +168,7 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
                "eta2_corrected": eta2_corrected}
         rate = {k: conv_rate(prev[k], v, prev_dofs, dofs) for k, v in cur.items()}
 
-        row = f"{step + 1:5d} {dofs:8d}"
+        row = f"{step + 1:5d} {dofs:8d} {problem.newton_iterations:6d}"
         for k in ["e_u", "e_z", "rho_h", "eta", "eta1", "eta2",
                   "eta_corrected", "eta1_corrected", "eta2_corrected"]:
             row += f" {cur[k]:11.4e} {fmt_rate(rate[k])}"
@@ -176,7 +176,7 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
         row_tail = f" {abs(I_h - D_h):11.4e} {rho:11.4e} {rho / eta_gap_sum:11.4f}"
         rows.append((row, row_tail))
         records.append({
-            "n": step + 1, "dofs": dofs,
+            "n": step + 1, "dofs": dofs, "newton_its": problem.newton_iterations,
             "e_u": e_u, "e_u_rate": rate["e_u"],
             "e_z": e_z, "e_z_rate": rate["e_z"],
             "rho_h": rho_h, "rho_h_rate": rate["rho_h"],

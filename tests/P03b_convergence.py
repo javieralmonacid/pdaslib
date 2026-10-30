@@ -64,7 +64,7 @@ def run_adaptive_convergence_study(N0=8, num_refinements=19, theta=0.5, verbose=
         ("D(zh)", False),
         ("|I-D|", False),
     ]
-    header = f"{'n':>5} {'dofs':>8}" + "".join(
+    header = f"{'n':>5} {'dofs':>8} {'newton':>6}" + "".join(
         f" {label:>5}" if is_rate else f" {label:>11}" for label, is_rate in columns
     )
     print(header)
@@ -100,13 +100,13 @@ def run_adaptive_convergence_study(N0=8, num_refinements=19, theta=0.5, verbose=
         cur = {"eta": eta_gap_sum, "eta1": eta1, "eta2": eta2}
         rate = {k: safe_rate(prev[k], v, prev_dofs, dofs) for k, v in cur.items()}
 
-        row = f"{it + 1:5d} {dofs:8d}"
+        row = f"{it + 1:5d} {dofs:8d} {problem.newton_iterations:6d}"
         for k in ["eta", "eta1", "eta2"]:
             row += f" {cur[k]:11.4e} {fmt_rate(rate[k])}"
         row += f" {I_h:11.4e} {D_h:11.4e} {abs(I_h - D_h):11.4e}"
         print(row)
         records.append({
-            "n": it + 1, "dofs": dofs,
+            "n": it + 1, "dofs": dofs, "newton_its": problem.newton_iterations,
             "eta": eta_gap_sum, "eta_rate": rate["eta"],
             "eta1": eta1, "eta1_rate": rate["eta1"],
             "eta2": eta2, "eta2_rate": rate["eta2"],
