@@ -43,6 +43,8 @@
     (u, lambda) via the Marini formula.
 """
 
+import warnings
+
 import basix.ufl # noqa: I001
 import dolfinx.cpp.mesh as cpp_mesh
 import numpy as np
@@ -183,7 +185,7 @@ class DoubleObstaclePoisson:
 
         return project(ufl.grad(u) + (lam - self.f_h) / self.gdim * (x - Phid), self.Q)
 
-    def primal_solution(self, c_factor=10.0):
+    def primal_solution(self, c_factor=10.0, max_iter=150):
         """Primal-dual active-set / semismooth Newton solve of the double
         obstacle problem chi <= u <= xi on Crouzeix-Raviart/DG0.
 
@@ -202,8 +204,13 @@ class DoubleObstaclePoisson:
         P05 on the L-shape at N = 128 with the default 10), a larger
         c_factor can fix it (there, 100 converges).
 
+        The iteration stops after max_iter Newton steps even if the
+        increment has not dropped below the tolerance; in that case a
+        RuntimeWarning is issued and the last iterate is returned.
+
         The number of Newton iterations taken is stored in
-        self.newton_iterations.
+        self.newton_iterations, and whether the tolerance was reached in
+        self.newton_converged.
         """
         V = self.V
         L0 = self.L0
@@ -292,7 +299,7 @@ class DoubleObstaclePoisson:
         # needed.
         c = c_factor / p_min**2
         print(f"\n{'iter':>6} {'norm_inc':>14}")
-        while norm_inc > eps_stop:
+        while norm_inc > eps_stop and iter <= max_iter:
             proj_u = P_T_sparse.dot(tu_old)
             lower_active = (tlam + c * (proj_u - tz_chi) < 0.0).astype(float)
             upper_active = (tlam + c * (proj_u - tz_xi) > 0.0).astype(float)
@@ -329,8 +336,18 @@ class DoubleObstaclePoisson:
 
         # iter was incremented once past the last iteration
         self.newton_iterations = iter - 1
+        self.newton_converged = norm_inc <= eps_stop
 
-        print(f"\nPrimal solution computed in {self.newton_iterations} Newton iterations.\n")
+        if self.newton_converged:
+            print(f"\nPrimal solution computed in {self.newton_iterations} Newton iterations.\n")
+        else:
+            warnings.warn(
+                f"Semismooth Newton did not converge in max_iter = {max_iter} iterations "
+                f"(norm_inc = {norm_inc:.3e} > eps_stop = {eps_stop:.3e}); returning the last "
+                "iterate. Consider increasing c_factor.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
 
         return u_out, mup, mum
 
