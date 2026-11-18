@@ -52,7 +52,7 @@ import scipy.sparse as sp
 import ufl
 from dolfinx import fem, mesh
 from dolfinx.fem.petsc import LinearProblem, assemble_matrix
-from scipy.sparse.linalg import spsolve
+from petsc4py import PETSc
 
 from pdaslib.interpolation import (
     QUADRATURE_METADATA, clip_to_obstacles, cr_interpolant, node_average, rt_interpolant,
@@ -69,6 +69,43 @@ def project(v, target_space):
     L = ufl.inner(v, q) * ufl.dx(metadata=QUADRATURE_METADATA)
     problem = LinearProblem(a, L, bcs=[], petsc_options_prefix="pdaslib_project_")
     return problem.solve()
+
+
+def solve_mumps(A, b):
+    """Solves the sparse system A x = b (A a scipy sparse matrix, b a numpy
+    array) with MUMPS's direct LU factorization, through PETSc (serial).
+    Raises a RuntimeError if the factorization or solve fails (e.g. A is
+    singular).
+    """
+    A = sp.csr_matrix(A)
+    A.sort_indices()
+    A_petsc = PETSc.Mat().createAIJ(
+        size=A.shape,
+        csr=(A.indptr.astype(PETSc.IntType), A.indices.astype(PETSc.IntType), A.data),
+        comm=PETSc.COMM_SELF,
+    )
+    A_petsc.assemble()
+
+    ksp = PETSc.KSP().create(PETSc.COMM_SELF)
+    ksp.setOperators(A_petsc)
+    ksp.setType("preonly")
+    pc = ksp.getPC()
+    pc.setType("lu")
+    pc.setFactorSolverType("mumps")
+
+    b_petsc = A_petsc.createVecLeft()
+    b_petsc.array[:] = b
+    x_petsc = A_petsc.createVecRight()
+    try:
+        ksp.solve(b_petsc, x_petsc)
+        reason = ksp.getConvergedReason()
+        if reason < 0:
+            raise RuntimeError(f"MUMPS solve failed (KSP converged reason {reason})")
+        return x_petsc.array.copy()
+    finally:
+        for obj in (ksp, A_petsc, b_petsc, x_petsc):
+            obj.destroy()
+
 
 class DoubleObstaclePoisson:
     def __init__(self, _mesh, element, f, uD, chi, xi):
@@ -138,7 +175,7 @@ class DoubleObstaclePoisson:
         The interior DOFs of basix's RT element are moments against
         orthonormal constants on the reference cell, mapped by the
         contravariant Piola transform, so they are not \int_T rh . e_i dx
-        directly. Instead, on each cell we solve the 2x2 (tdim x tdim)
+        directly. Instead, on each cell we solve the d x d (d = tdim)
         system M c = b with M_ia = \int_T phi_a . e_i dx, phi_a the
         interior basis functions, and b_i = \int_T f (x - x_T)_i dx.
         """
@@ -312,8 +349,8 @@ class DoubleObstaclePoisson:
             A_sparse = sp.bmat([[S_fNodes, P_fNodes], [P_T_active, I_inactive]], format="csr")
             b = np.hstack([tb[fNodes], tz_chi * lower_active + tz_xi * upper_active])
 
-            # Solve the linear system
-            x = spsolve(A_sparse, b)
+            # Solve the linear system (MUMPS direct LU, via PETSc)
+            x = solve_mumps(A_sparse, b)
             tu_new[fNodes] = x[:num_fNodes]
             tlam = x[num_fNodes:]
 
