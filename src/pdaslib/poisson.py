@@ -222,7 +222,7 @@ class DoubleObstaclePoisson:
 
         return project(ufl.grad(u) + (lam - self.f_h) / self.gdim * (x - Phid), self.Q)
 
-    def primal_solution(self, c_factor=10.0, max_iter=150):
+    def primal_solution(self, c_factor=10.0, max_iter=150, initial_active=None, stop_on_active_set=False):
         """Primal-dual active-set / semismooth Newton solve of the double
         obstacle problem chi <= u <= xi on Crouzeix-Raviart/DG0.
 
@@ -245,9 +245,27 @@ class DoubleObstaclePoisson:
         increment has not dropped below the tolerance; in that case a
         RuntimeWarning is issued and the last iterate is returned.
 
-        The number of Newton iterations taken is stored in
-        self.newton_iterations, and whether the tolerance was reached in
-        self.newton_converged.
+        Warm start (both options off by default, which reproduces the
+        cold-start iteration exactly):
+
+        initial_active - optional integer array of length dim(L0), one
+            entry per cell: -1 lower-active, +1 upper-active, 0
+            inactive. If given, the first Newton step uses this
+            partition instead of the one predicted from u = 0, lam = 0.
+            In an adaptive loop, pass the previous mesh's
+            self.active_set prolongated to the refined mesh
+            (pdaslib.marking.prolong_cellwise).
+        stop_on_active_set - if True, also stop as soon as the predicted
+            partition equals the one used in the previous step. The
+            linear system would then be the same one already solved, so
+            its solution is the current iterate and the extra solve is
+            skipped (finite termination of the primal-dual active-set
+            method).
+
+        The number of Newton iterations taken (= number of linear
+        solves) is stored in self.newton_iterations, whether the
+        iteration converged in self.newton_converged, and the final
+        partition (in the initial_active format) in self.active_set.
         """
         V = self.V
         L0 = self.L0
@@ -335,11 +353,33 @@ class DoubleObstaclePoisson:
         # does not get stuck. in the while loop. Further testing is
         # needed.
         c = c_factor / p_min**2
+
+        if initial_active is not None:
+            initial_active = np.delete(np.asarray(initial_active), L0CRc)
+            if initial_active.shape != (dim_L0CR,):
+                raise ValueError(f"initial_active must have one entry per cell ({dim_L0}), "
+                                 f"got {np.asarray(initial_active).shape}")
+        prev_lower = prev_upper = None
+        active_set_unchanged = False
+
         print(f"\n{'iter':>6} {'norm_inc':>14}")
         while norm_inc > eps_stop and iter <= max_iter:
-            proj_u = P_T_sparse.dot(tu_old)
-            lower_active = (tlam + c * (proj_u - tz_chi) < 0.0).astype(float)
-            upper_active = (tlam + c * (proj_u - tz_xi) > 0.0).astype(float)
+            if iter == 1 and initial_active is not None:
+                lower_active = (initial_active < 0).astype(float)
+                upper_active = (initial_active > 0).astype(float)
+            else:
+                proj_u = P_T_sparse.dot(tu_old)
+                lower_active = (tlam + c * (proj_u - tz_chi) < 0.0).astype(float)
+                upper_active = (tlam + c * (proj_u - tz_xi) > 0.0).astype(float)
+
+            if (stop_on_active_set and prev_lower is not None
+                    and np.array_equal(lower_active, prev_lower)
+                    and np.array_equal(upper_active, prev_upper)):
+                active_set_unchanged = True
+                print(f"{'':>6} active set unchanged, stopping")
+                break
+            prev_lower, prev_upper = lower_active, upper_active
+
             active = lower_active + upper_active
             inactive = 1.0 - active
 
@@ -373,7 +413,11 @@ class DoubleObstaclePoisson:
 
         # iter was incremented once past the last iteration
         self.newton_iterations = iter - 1
-        self.newton_converged = norm_inc <= eps_stop
+        self.newton_converged = bool(norm_inc <= eps_stop or active_set_unchanged)
+
+        # Partition used for the returned iterate, one entry per L0 cell
+        active_set = (prev_upper - prev_lower).astype(np.int8)
+        self.active_set = np.insert(active_set, L0CRc - np.arange(L0CRc.size), 0)
 
         if self.newton_converged:
             print(f"\nPrimal solution computed in {self.newton_iterations} Newton iterations.\n")
