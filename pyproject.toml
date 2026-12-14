@@ -1,7 +1,7 @@
 [project]
 name = "pdaslib"
 version = "0.1.0"
-description = "Double obstacle problems, primal-dual a posteriori strategy."
+description = "Doubly-constrained (bilateral) variational problems, primal-dual a posteriori strategy."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
