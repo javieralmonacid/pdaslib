@@ -436,7 +436,7 @@ class DoubleObstaclePoisson:
         r"""Evaluates the continuous energy I(v), for v \in K.
         """
         # Post-process uh for conformity
-        uh = node_average(uh)
+        uh = node_average(uh, self.uD)
 
         # Ensure that uh lives in K
         uh = clip_to_obstacles(uh, self.chi, self.xi)
@@ -508,7 +508,7 @@ class DoubleObstaclePoisson:
         wh = ufl.TestFunction(L0)
 
         # Post-process uh for conformity
-        uh = node_average(uh)
+        uh = node_average(uh, self.uD)
 
         # Ensure that uh lives in K
         uh = clip_to_obstacles(uh, self.chi, self.xi)
@@ -609,7 +609,7 @@ class DoubleObstaclePoisson:
         directly against the continuous pair (u, z) rather than their FE
         projections onto V/Q.
         """
-        uh = node_average(uh)
+        uh = node_average(uh, self.uD)
         uh = clip_to_obstacles(uh, self.chi, self.xi)
 
         dx = ufl.dx(domain=self.mesh, metadata=QUADRATURE_METADATA)

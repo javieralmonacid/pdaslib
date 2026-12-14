@@ -170,7 +170,7 @@ def run_convergence_study(Ns=(4, 8, 16, 32), write_vtu=True, verbose=False):
             vtu_dir.mkdir(parents=True, exist_ok=True)
             output_vtu_discontinuous(
                 vtu_dir / f"P06_{step + 1:02d}.vtu", domain,
-                point_fields={"u": u_h, "u_avg": node_average(u_h), "chi": chi, "xi": xi, "z": zh},
+                point_fields={"u": u_h, "u_avg": node_average(u_h, uD), "chi": chi, "xi": xi, "z": zh},
                 cell_fields={"lambda": lam_h},
             )
         elapsed = time.perf_counter() - t_start

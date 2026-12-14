@@ -123,13 +123,20 @@ def rt_interpolant(y, Q):
     return yh
 
 
-def node_average(uh):
+def node_average(uh, uD=None):
     """Node-averaging interpolant of a Crouzeix-Raviart function.
 
     Given a degree-1 Crouzeix-Raviart fem.Function `uh`, returns a
     fem.Function in the continuous Lagrange P1 space on the same mesh
     whose value at each vertex is the average, over all cells sharing
     that vertex, of the affine extension of uh|_cell to the vertex.
+
+    The average does not preserve Dirichlet data: at a boundary vertex
+    it mixes in interior CR dofs. If `uD` is given (a UFL expression of
+    the spatial coordinate, *not* a discrete CR function, which has no
+    single value at a vertex), the boundary vertex values are instead
+    set to uD evaluated there, so the result equals uD exactly at every
+    boundary vertex (and its P1 interpolant along the boundary).
     """
     V_cr = uh.function_space
     basix_element = V_cr.element.basix_element
@@ -159,6 +166,19 @@ def node_average(uh):
 
     u_avg = fem.Function(V_p1)
     u_avg.x.array[:] = total / count
+
+    if uD is not None:
+        fdim = d - 1
+        domain.topology.create_connectivity(fdim, d)
+        boundary_facets = mesh.exterior_facet_indices(domain.topology)
+        bdofs = fem.locate_dofs_topological(V_p1, fdim, boundary_facets)
+
+        # P1 interpolation points are the cell vertices, so this is
+        # point evaluation of uD at each mesh vertex.
+        uD_p1 = fem.Function(V_p1)
+        uD_p1.interpolate(fem.Expression(uD, V_p1.element.interpolation_points))
+        u_avg.x.array[bdofs] = uD_p1.x.array[bdofs]
+        u_avg.x.scatter_forward()
 
     return u_avg
 
