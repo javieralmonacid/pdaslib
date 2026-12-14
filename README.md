@@ -18,9 +18,9 @@ More doubly-constrained problems will be added.
 
 Given a bounded domain $\Omega \subset \mathbb{R}^d$ ($d = 2, 3$), a body force $f$, Dirichlet data $u_D$ and obstacles $\chi \le \xi$, find $u$ in
 
-$$K = \{ v \in H^1(\Omega) : v = u_D \text{ on } \partial\Omega,\ \chi \le v \le \xi \text{ in } \Omega \}$$
+$$K = \lbrace v \in H^1(\Omega) : v = u_D \text{ on } \partial\Omega,\ \chi \le v \le \xi \text{ in } \Omega \rbrace$$
 
-minimizing $I(v) = \tfrac12 \int_\Omega |\nabla v|^2 \, dx - \int_\Omega f v \, dx$. Equivalently, find $u$ and a Lagrange multiplier $\lambda$ with
+minimizing $I(v) = \tfrac12 \int_\Omega |\nabla v|^2 \thinspace dx - \int_\Omega f v \thinspace dx$. Equivalently, find $u$ and a Lagrange multiplier $\lambda$ with
 
 $$-\Delta u + \lambda = f \text{ in } \Omega, \qquad \lambda \le 0 \text{ where } u = \chi, \quad \lambda \ge 0 \text{ where } u = \xi, \quad \lambda = 0 \text{ where } \chi < u < \xi.$$
 
