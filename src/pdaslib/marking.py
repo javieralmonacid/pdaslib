@@ -50,3 +50,27 @@ def mark_dorfler(marker, theta, comm):
     num_marked = min(num_marked, marker.size)
 
     return np.sort(permutation[:num_marked]).astype(np.int32)
+
+
+def prolong_cellwise(values, refined_mesh, parent_cell):
+    """Prolongates cell-wise data (e.g. a DG0 coefficient array, or
+    DoubleObstaclePoisson.active_set) from a mesh to its refinement by
+    copying each parent cell's value to all of its children.
+
+    Arguments:
+    values       - array with one entry per cell of the coarse mesh
+    refined_mesh - the mesh returned by dolfinx.mesh.refine
+    parent_cell  - the parent-cell array returned alongside it
+
+    Returns:
+    array with one entry per (process-local) cell of refined_mesh
+
+    dolfinx reorders the cells of the refined mesh after creating it,
+    while parent_cell is indexed by the pre-reordering cell index; the
+    refined mesh's original_cell_index maps one to the other, so
+    values[parent_cell] alone would assign values to the wrong cells.
+    """
+    tdim = refined_mesh.topology.dim
+    num_cells = refined_mesh.topology.index_map(tdim).size_local
+    original = np.asarray(refined_mesh.topology.original_cell_index)[:num_cells]
+    return np.asarray(values)[np.asarray(parent_cell)[original]]

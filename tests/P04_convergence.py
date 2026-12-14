@@ -208,7 +208,7 @@ def run_convergence_study(Ns=(8, 16, 32, 64, 128), verbose=False):
         vtu_dir.mkdir(parents=True, exist_ok=True)
         output_vtu_discontinuous(
             vtu_dir / f"P04_{step + 1:02d}.vtu", domain,
-            point_fields={"u": u_h, "u_avg": node_average(u_h), "chi": chi, "xi": xi, "z": zh},
+            point_fields={"u": u_h, "u_avg": node_average(u_h, uD), "chi": chi, "xi": xi, "z": zh},
             cell_fields={"lambda": lam_h},
         )
 

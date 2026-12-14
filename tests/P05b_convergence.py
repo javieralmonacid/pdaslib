@@ -147,7 +147,7 @@ def run_adaptive_convergence_study(N0=8, num_refinements=33, theta=0.5, verbose=
         vtu_dir.mkdir(parents=True, exist_ok=True)
         output_vtu_discontinuous(
             vtu_dir / f"P05b_{it + 1:02d}.vtu", domain,
-            point_fields={"u": u_h, "u_avg": node_average(u_h), "chi": chi, "xi": xi, "z": zh},
+            point_fields={"u": u_h, "u_avg": node_average(u_h, uD), "chi": chi, "xi": xi, "z": zh},
             cell_fields={"lambda": lam_h},
         )
 
